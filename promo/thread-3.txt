@@ -1,0 +1,32 @@
+Thread 3, POSTED 2 Dec 2026 ~21:10 UTC. Quote of the launch thread:
+https://x.com/barisseker26/status/2123340502976094279
+Weighted lengths checked with twitter-text.
+
+--- 1/4 (image: 9-var-registration.png) https://x.com/barisseker26/status/2128235151603683459 ---
+(Posted as "VAR", not "$VAR": the cashtag makes X attach a price card for an unrelated VAR token.)
+@variational_io opened VAR airdrop registration on 1 Dec. Points only turn into VAR for wallets that register and sign the terms by 27 Feb 2027, 00:00 UTC, and only on omni.variational.io.
+
+Omni Tape's VAR page now counts down to it:
+omni-tape.vercel.app/#/var
+
+ALT: Omni Tape VAR page: registration open until 27 Feb 2027 00:00 UTC, 86 days left, TGE-wave cutoff not announced yet.
+
+--- 2/4 (image: 10-var-estimate.png) https://x.com/barisseker26/status/2128235463110500749 ---
+Type your points, pick an FDV and an airdrop share: it shows what they could be worth, next to HYPE and LIT at launch, their lows and their peaks. Day-one market cap is shown only for the official 32% split. A scenario, not a forecast.
+
+ALT: Estimate for 1,000 points at $1B FDV with the official 32% airdrop, an FDV table from $300M to $10B, and HYPE and LIT launch, low and peak FDVs.
+
+--- 3/4 (image: 11-swap-funding.png) https://x.com/barisseker26/status/2128235717708931509 ---
+Omni's swaps (stocks, indices, oil) pay funding once per trading day, ~22:05 UTC, with separate long and short rates. Market pages now show both, sign kept: UKOIL at -0.0948% means a $10K long receives $9.48 and a short pays $9.48.
+
+ALT: UKOIL-SWAP page: next daily funding payment, long and short rates of -0.0948%; on $10,000 a long receives $9.48, a short pays $9.48.
+
+--- 4/4 NOT posted as drafted (same point as the W48 tweet 2128233104829767738); image 12 unused ---
+Every week now has its own page. W48: a $100K BTC order cost ~$5.8 on Omni vs ~$47 on Hyperliquid's book + fee. On WLFI it flipped: $584 vs $247.
+omni-tape.vercel.app/#/week/2026-W48
+
+ALT: Week 2026-W48: median one-way cost of a $100K market order. BTC: Omni $5.8, Hyperliquid $47. WLFI: Omni $584, Hyperliquid $247.
+
+--- 4/4 as posted: https://x.com/barisseker26/status/2128236093678223448 ---
+And every week gets its own page, with the $100K cost check against Hyperliquid. Last week's, W48:
+https://x.com/barisseker26/status/2128233104829767738

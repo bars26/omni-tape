@@ -1,0 +1,44 @@
+Omni Tape update: two new tools 🧵
+
+🧮 Trade calculator: what a position really costs in dollars on @variational_io Omni, @HyperliquidX and @Lighter_xyz
+📅 Weekly digest: what changed on Omni in the last 7 days
+
+Free, no login: omni-tape.vercel.app
+
+----
+
+Calculator, two-leg mode: long one venue, short another.
+
+XRP, $10K, held 7 days, long Hyperliquid / short Omni:
+• Trading cost, 4 fills: $15.48
+• At current funding: $7.62 cost
+• At 24h avg funding: $0.63 earned
+• Break-even hold: 6.7 to 13.8 days
+
+An estimate, not advice.
+
+----
+
+Cost also depends on the hour.
+
+Market pages now show a $100K market order's cost by UTC hour, median of the last 7 days.
+
+BTC this week, one way, fees included:
+Omni 0.5 to 0.8 bps
+Hyperliquid 4.6 to 4.9 bps
+
+----
+
+Weekly digest, W47 (Nov 16 to 22):
+• TVL $198.2M → $186.5M (−5.9%)
+• 7 new markets incl. TENCENT, PFE, HUT
+• XRP and DOGE funding above other venues 100% of the week
+• XRP open interest +115%
+• Omni cheaper than HL at $100K on BTC, ETH, SOL, HYPE
+
+----
+
+Each week keeps its own page, with a "copy summary" button:
+omni-tape.vercel.app/#/week
+
+Omni numbers are indicative quotes, not firm. Data is open on GitHub. Feedback welcome 🙏
