@@ -4,6 +4,8 @@
 // Sign convention, verified 2026-11-20 for Omni, Hyperliquid and Lighter docs:
 // a positive funding rate means longs pay shorts.
 
+import type { SwapRates } from "./types.ts";
+
 export type Side = "long" | "short";
 
 export const HOURS_PER_YEAR = 24 * 365;
@@ -123,4 +125,61 @@ export function byHour(rows: Record<string, number | null>[], col: string, now: 
     const m = b.length >> 1;
     return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
   });
+}
+
+// ---------- swaps: one published payment per trading day ----------
+//
+// Omni swaps pay funding once per trading day at the market's daily close
+// (17:00 ET, Monday to Friday), to positions held through the close. Each
+// payment has its own long and short rate; a payment covering a weekend or
+// holiday already carries those days (about 3x), so it is never multiplied again.
+// Only the next payment's rates are published (docs.variational.io/omni/trading/swaps).
+
+
+/**
+ * Dollars one payment costs a position: positive = you pay, negative = you receive.
+ * A positive long rate means longs pay; a positive short rate means shorts receive.
+ */
+export function swapPaymentUsd(size: number, side: Side, r: SwapRates | null): number | null {
+  if (!r || !(size > 0)) return null;
+  const rate = side === "long" ? r.l : r.s;
+  if (rate === null || !Number.isFinite(rate)) return null;
+  const usd = side === "long" ? size * rate : -size * rate;
+  return usd === 0 ? 0 : usd; // no -0
+}
+
+/** Calendar day (Mon=1 … Sun=0) of a 17:00 ET close; 5 h back from UTC lands on the same New York date. */
+function nyWeekday(t: number): number {
+  return new Date((t - 5 * 3600) * 1000).getUTCDay();
+}
+
+/** Trading-day closes after `from` up to and including `to`, one day apart, weekends skipped (holidays are not known). */
+export function laterCloses(from: number, to: number): number {
+  let n = 0;
+  for (let t = from + 86400; t <= to; t += 86400) {
+    const d = nyWeekday(t);
+    if (d !== 0 && d !== 6) n++;
+  }
+  return n;
+}
+
+export interface SwapHold {
+  status: "in-hold" | "after-hold" | "unpublished";
+  nextAt: number | null; // time of the published payment
+  known: number | null; // $ of the published payment inside the hold (0 when none falls inside); null when unknown
+  later: number; // further trading-day payments inside the hold whose rates are not published yet
+}
+
+/**
+ * Funding for a swap held from `start` for `hours`. Counts only the published
+ * next payment, and only if it falls inside the hold; later payments are counted
+ * but not priced.
+ */
+export function swapHold(size: number, side: Side, start: number, hours: number, next: SwapRates | null, nextAt: number | null | undefined): SwapHold {
+  const end = start + hours * 3600;
+  if (!next || nextAt === null || nextAt === undefined || !(nextAt > start)) {
+    return { status: "unpublished", nextAt: nextAt ?? null, known: null, later: 0 };
+  }
+  if (nextAt > end) return { status: "after-hold", nextAt, known: 0, later: 0 };
+  return { status: "in-hold", nextAt, known: swapPaymentUsd(size, side, next), later: laterCloses(nextAt, end) };
 }

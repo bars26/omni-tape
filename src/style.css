@@ -237,3 +237,33 @@ form.calc .go { font: inherit; font-weight: 600; color: #fff; background: var(--
 .drop-kpis small { color: var(--muted); font-size: 11.5px; }
 .drop-blocked { margin: 10px 0 14px; }
 .drop-share[hidden] { display: none; }
+
+/* swaps */
+.swap-fund .swap-when { margin: 4px 0 8px; }
+.swap-calc-line { margin: 10px 0 4px; line-height: 1.5; }
+
+/* weekly $100K cost */
+.cost-ex { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 6px 0 4px; }
+.cost-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; }
+.cost-pair { display: flex; gap: 18px; font-size: 14px; }
+.cost-pair b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.cost-card small { color: var(--muted); font-size: 12px; }
+
+/* markets page: search and watchlist above the charts on phones, charts first on wide screens */
+.mk-page { display: flex; flex-direction: column; }
+.mk-page > * { min-width: 0; }
+.mk-find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-find .controls { flex: 1 1 520px; }
+.watch-link { white-space: nowrap; }
+.pwrap > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); margin: 6px 0; }
+@media (min-width: 761px) {
+  .pwrap { order: -2; }
+  .pwrap > summary { display: none; }
+  .mk-page > .newbar { order: -1; }
+}
+
+/* VAR result: the assumption travels with the cards */
+.drop-result { margin: 18px 0 6px; }
+.drop-result .drop-kpis { margin-top: 6px; }
+.drop-assume { margin: 0; font-size: 13px; color: var(--muted); }
+.drop-assume b { color: var(--ink); }

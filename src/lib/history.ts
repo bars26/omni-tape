@@ -3,7 +3,10 @@ import { VENUES, type MarketRow, type Persistence, type Platform, type Venue } f
 // Per-market history is a small CSV, one row per snapshot. Kept as text so the
 // data branch diffs cleanly and the browser can parse it without a library.
 
-export const MARKET_COLS = ["t", "mark", "vol", "oiL", "oiS", "fo", ...VENUES, "spread", "imp100k", "o1k", "o100k", "h1k", "h100k"] as const;
+// Swap columns (added 2026-12-02; older rows leave them empty): fo is the long rate,
+// fs the short rate (both annualized), fil/fis the next payment's own long/short rates,
+// fat the time of the next payment.
+export const MARKET_COLS = ["t", "mark", "vol", "oiL", "oiS", "fo", ...VENUES, "spread", "imp100k", "o1k", "o100k", "h1k", "h100k", "fs", "fil", "fis", "fat"] as const;
 export const PLATFORM_COLS = ["t", "vol24", "cumVol", "tvl", "oi", "markets"] as const;
 
 export type HistRow = Record<string, number | null>;
@@ -23,7 +26,10 @@ export function marketToCsvRow(t: number, m: MarketRow): string {
   const vals: (number | null | undefined)[] = [t, m.mark, m.vol, m.oiL, m.oiS, m.fNext];
   for (const v of VENUES) vals.push(m.v[v as Venue]);
   vals.push(m.spread, m.imp100k, m.o1k, m.o100k, m.h1k, m.h100k);
-  return vals.map((x, i) => (i === 0 ? String(x) : fmt(x))).join(",");
+  const n = m.sw?.next;
+  vals.push(n?.as, n?.l, n?.s);
+  // Timestamps keep every digit; 6 significant digits would round them by minutes.
+  return [...vals.map((x, i) => (i === 0 ? String(x) : fmt(x))), m.fAt != null && Number.isFinite(m.fAt) ? String(Math.round(m.fAt)) : ""].join(",");
 }
 
 export function platformToCsvRow(t: number, p: Platform): string {

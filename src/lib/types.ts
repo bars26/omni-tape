@@ -21,9 +21,11 @@ export interface MarketRow {
   vol: number | null; // 24h volume, USD
   oiL: number | null; // long open interest, USD
   oiS: number | null; // short open interest, USD
-  fNext: number | null; // Omni next funding, annualized
-  fLast: number | null; // Omni last funding, annualized
+  fNext: number | null; // Omni next funding, annualized (swaps: the long rate, positive = longs pay)
+  fLast: number | null; // Omni last funding, annualized (swaps: the long rate)
   intS: number | null; // funding interval, seconds
+  fAt?: number | null; // time of the next funding payment (unix seconds); null when not published
+  sw?: SwapFunding; // swaps only: separate long and short rates
   spread: number | null; // base bid/ask spread, bps of mid
   imp100k: number | null; // cost to buy $100k vs mid, bps
   // One-way cost of a market order (buy/sell averaged), bps of that venue's mid, taker fee included.
@@ -35,6 +37,23 @@ export interface MarketRow {
   p24?: Persistence; // how the funding gap behaved over the last 24 h
   d24?: Change; // change over the last 24 h
   listed?: number; // set when the market was listed during the last 7 days (unix seconds)
+}
+
+/**
+ * One swap funding payment. Interval rates apply once per payment (they already
+ * include weekend/holiday days, about 3x on those payments); annualized ones are
+ * the same rate x 360. Signs follow Omni's API: a positive long rate means longs
+ * pay, a positive short rate means shorts receive.
+ */
+export interface SwapRates {
+  l: number | null; // interval_long_rate
+  s: number | null; // interval_short_rate
+  al: number | null; // annualized_long_rate
+  as: number | null; // annualized_short_rate
+}
+export interface SwapFunding {
+  next: SwapRates | null; // the upcoming payment; null between a payment and publication of the next rates
+  last: SwapRates | null; // the most recent payment
 }
 
 /** Over the last 24 h of snapshots: how often Omni's funding sat above/below the other venues' median. */

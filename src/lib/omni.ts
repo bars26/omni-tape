@@ -1,4 +1,4 @@
-import type { MarketRow, Platform } from "./types.ts";
+import type { MarketRow, Platform, SwapRates } from "./types.ts";
 import { omniCost } from "./cost.ts";
 
 export const OMNI_STATS_URL =
@@ -37,6 +37,12 @@ function impactBps(base: Side | undefined, big: Side | undefined): number | null
   return ((bigAsk - mid) / mid) * 1e4;
 }
 
+function swapRates(x: Raw): SwapRates | null {
+  if (!x || typeof x !== "object") return null;
+  const r = { l: num(x.interval_long_rate), s: num(x.interval_short_rate), al: num(x.annualized_long_rate), as: num(x.annualized_short_rate) };
+  return r.l === null && r.s === null && r.al === null && r.as === null ? null : r;
+}
+
 // The documented response shape, loosely typed: every field is treated as optional.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Raw = any;
@@ -50,18 +56,24 @@ export function parseOmniStats(raw: Raw): { platform: Platform; markets: MarketR
     if (typeof l?.ticker !== "string") continue;
     const f = l.funding ?? null;
     const q = l.quotes ?? {};
+    // Perps carry one rate (annualized_rate); swaps carry separate long and short rates
+    // (docs.variational.io/technical-documentation/api#swap-funding-fields).
+    const swap = l.contract_type === "swap";
+    const sw = swap ? { next: swapRates(f?.next), last: swapRates(f?.last) } : undefined;
     markets.push({
       tk: l.ticker,
       base: baseOf(l.ticker),
-      type: l.contract_type === "swap" ? "swap" : "perp",
+      type: swap ? "swap" : "perp",
       name: typeof l.name === "string" ? l.name : l.ticker,
       mark: num(l.mark_price),
       vol: num(l.volume_24h),
       oiL: num(l.open_interest?.long_open_interest),
       oiS: num(l.open_interest?.short_open_interest),
-      fNext: num(f?.next?.annualized_rate),
-      fLast: num(f?.last?.annualized_rate),
+      fNext: swap ? (sw!.next?.al ?? null) : num(f?.next?.annualized_rate),
+      fLast: swap ? (sw!.last?.al ?? null) : num(f?.last?.annualized_rate),
       intS: num(f?.interval_seconds),
+      fAt: num(f?.next_timestamp),
+      ...(sw ? { sw } : {}),
       spread: spreadBps(q.base),
       imp100k: impactBps(q.base, q.size_100k),
       o1k: omniCost(q.base, q.size_1k),

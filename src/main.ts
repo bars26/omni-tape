@@ -5,10 +5,11 @@ import { marketFile, parseCsv, type HistRow } from "./lib/history.ts";
 import { bookCost, midOf, parseHlBook, parseLighterBook, TAKER_FEE, type Level } from "./lib/cost.ts";
 import { normalizeSymbol } from "./lib/venues.ts";
 import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
-import { byHour, legEstimate, omniCostAt, pairEstimate, trailingMean, type Side } from "./lib/calc.ts";
+import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
+import { byHour, fillUsd, legEstimate, omniCostAt, pairEstimate, swapHold, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
-import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type Venue } from "./lib/types.ts";
+import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type SwapRates, type Venue } from "./lib/types.ts";
 
 const REPO = "bars26/omni-tape";
 const BRANCH_BASE = `https://raw.githubusercontent.com/${REPO}/data`;
@@ -271,12 +272,63 @@ function newTag(m: MarketRow): string {
   return m.listed ? ` <span class="tag new" title="Listed on Omni ${when(m.listed)}">NEW</span>` : "";
 }
 
-function fcell(x: number | null | undefined): string {
+function fcell(x: number | null | undefined, title = ""): string {
   if (x === null || x === undefined) return `<td class="num muted">${DASH}</td>`;
-  return `<td class="num ${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${apr(x)}</td>`;
+  return `<td class="num ${x > 0 ? "pos" : x < 0 ? "neg" : ""}" ${title ? `title="${esc(title)}"` : ""}>${apr(x)}</td>`;
+}
+
+/** Omni's funding cell: perps show the one rate; swaps the long rate, with the short one in the tooltip. */
+function omniFundCell(m: MarketRow): string {
+  const n = m.sw?.next;
+  if (m.type !== "swap" || !n) return fcell(m.fNext);
+  return fcell(m.fNext, `Swap, next payment: long ${n.al !== null && n.al > 0 ? "pays" : "receives"} ${apr(n.al === null ? null : Math.abs(n.al))}/yr, short ${n.as !== null && n.as < 0 ? "pays" : "receives"} ${apr(n.as === null ? null : Math.abs(n.as))}/yr`);
+}
+
+/** "Fri 4 Dec, 22:00 UTC" */
+function payTime(t: number): string {
+  const d = new Date(t * 1000);
+  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}, ${d.toISOString().slice(11, 16)} UTC`;
+}
+function untilText(t: number, now = Date.now() / 1000): string {
+  const s = t - now;
+  if (s <= 0) return "due now";
+  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 172800) return `in ${Math.round(s / 3600)} h`;
+  return `in ${Math.round(s / 86400)} days`;
+}
+/** One payment's own rate as a percentage with enough digits for tiny rates. */
+function payRate(x: number | null): string {
+  if (x === null || !Number.isFinite(x)) return DASH;
+  return `${(Math.abs(x) * 100).toPrecision(3)}%`;
+}
+/** "pays $1.40" / "receives $0.84" / "pays nothing" for one payment on `size`. */
+function payWords(usdAmt: number | null): string {
+  if (usdAmt === null) return DASH;
+  if (usdAmt === 0) return "pays nothing";
+  return usdAmt > 0 ? `pays <b>${money(usdAmt)}</b>` : `receives <b class="pos">${money(-usdAmt)}</b>`;
+}
+
+const SWAP_EXAMPLE = 10_000;
+/** Market page: the published swap payment, long and short, in dollars on $10K. */
+function swapFundingBox(m: MarketRow): string {
+  const n = m.sw?.next ?? null;
+  const last = m.sw?.last ?? null;
+  const row = (label: string, side: Side, r: SwapRates) => `<tr><td>${label}</td><td class="num">${payRate(side === "long" ? r.l : r.s)}</td><td class="num">${payWords(swapPaymentUsd(SWAP_EXAMPLE, side, r))}</td><td class="num muted">${apr(side === "long" ? r.al : r.as)}</td></tr>`;
+  const table = (r: SwapRates) => `<div class="table-wrap flat"><table class="calc-table"><thead><tr><th>Side</th><th class="num">Rate for this payment</th><th class="num">On a $${SWAP_EXAMPLE.toLocaleString("en-US")} position</th><th class="num">Annualized</th></tr></thead><tbody>${row("Long", "long", r)}${row("Short", "short", r)}</tbody></table></div>`;
+  const when_ = n && m.fAt ? `<p class="swap-when"><b>${payTime(m.fAt)}</b> · ${untilText(m.fAt)} · at the market's daily close (about 17:00 New York)</p>` : "";
+  const lastLine = last ? ` Last payment: long ${last.l !== null && last.l < 0 ? "received" : "paid"} ${payRate(last.l)}, short ${last.s !== null && last.s < 0 ? "paid" : "received"} ${payRate(last.s)}.` : "";
+  return `<section class="chart swap-fund" id="swap-fund"><div class="chart-head"><h3>Next funding payment</h3></div>
+${n ? when_ + table(n) : `<p>Omni has not published the next payment's rates yet; it does so after each payment.</p>${last ? table(last).replace("Rate for this payment", "Rate, last payment") : ""}`}
+<p class="note">Swaps pay funding once per trading day, Monday to Friday, to positions open at the daily close; long and short rates are set separately. A payment that covers a weekend or holiday already includes those days (about 3×), so it is not multiplied again. A positive long rate means longs pay; a positive short rate means shorts receive.${lastLine} Source: <a href="https://docs.variational.io/omni/trading/swaps" target="_blank" rel="noopener">Omni swaps docs</a>.</p></section>`;
 }
 
 // ---------- views ----------
+
+/** A cost in bps with its dollar amount on $100K underneath, so phones (no tooltips) see both. */
+function bpsUsdCell(x: number | null | undefined): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return `<td class="num muted">${DASH}</td>`;
+  return `<td class="num">${bps(x)} bps<div class="nm">${costUsd(orderUsd(x))}</div></td>`;
+}
 
 function viewMarkets(): string {
   const rows = filtered(list);
@@ -292,18 +344,19 @@ function viewMarkets(): string {
   <td class="num">${usd(oi(m))}</td>
   ${chgCell(m.d24?.oi, (v) => chg(v, 1))}
   <td class="num"><span class="skew" style="--l:${ls === null ? 0.5 : ls}" title="long ${pct(ls)} / short ${ls === null ? DASH : pct(1 - ls)}"></span>${pct(ls)}</td>
-  ${fcell(m.fNext)}
+  ${omniFundCell(m)}
   ${fcell(venueMedian(m.v))}
   <td class="num">${bps(m.spread)}</td>
-  <td class="num">${bps(m.imp100k)}</td>
+  ${bpsUsdCell(m.imp100k)}
 </tr>`;
     })
     .join("");
   const fresh = (snap?.markets ?? []).filter((m) => m.listed).sort((a, b) => b.listed! - a.listed!);
-  return `<section class="platform" id="platform"></section>
+  return `<div class="mk-page">
+<div class="mk-find">${controls(list, "list")}<a href="#/watch" class="chip-link watch-link">★ Watchlist${watch.size ? ` (${watch.size})` : ""}</a></div>
+<details class="pwrap" id="pwrap" open><summary>Platform charts: TVL, open interest, volume</summary><section class="platform" id="platform"></section></details>
 ${fresh.length ? `<div class="newbar"><span class="muted">New on Omni this week:</span> ${fresh.map((m) => `<a href="#/m/${encodeURIComponent(m.tk)}" class="chip-link" title="${esc(m.name)} · listed ${when(m.listed!)}">${esc(m.tk)}</a>`).join("")}</div>` : ""}
-${controls(list, "list")}
-<p class="count">${rows.length} markets${rows.length > 400 ? " (first 400 shown)" : ""}</p>
+<p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}</p>
 <div class="table-wrap"><table>
 <thead><tr>
   ${th(list, "tk", "Market", "", "")}
@@ -316,8 +369,9 @@ ${controls(list, "list")}
   ${th(list, "f", "Funding", "Omni's next funding rate, annualized")}
   ${th(list, "med", "Elsewhere", "Median annualized funding on Hyperliquid, dYdX, Binance, Bybit and Lighter")}
   ${th(list, "spread", "Spread", "Base bid/ask spread in basis points")}
-  ${th(list, "imp", "$100K cost", "Cost of buying $100K versus mid, in basis points, from Omni's quote for that size")}
-</tr></thead><tbody>${body}</tbody></table></div>`;
+  ${th(list, "imp", "Buy $100K, bps", "Price impact of buying $100K on Omni: its indicative $100K ask versus mid, in basis points (1 bps = $10 on $100K). Buy side only; selling and the round trip are on the Trade cost page.")}
+</tr></thead><tbody>${body}</tbody></table></div>
+</div>`;
 }
 
 function viewFunding(): string {
@@ -424,10 +478,15 @@ ${m ? `<section class="kpis small">
   <div><span>Mark</span><b>${price(m.mark)}</b></div>
   <div><span>24h volume</span><b>${usd(m.vol)}</b></div>
   <div><span>Open interest</span><b>${usd(oi(m))}</b><small>${pct(longShare(m))} long</small></div>
-  <div><span>Funding (ann.)</span><b>${apr(m.fNext)}</b><small>${m.intS ? `every ${m.intS / 3600} h` : ""}</small></div>
-  <div><span>Spread · $100K</span><b>${bps(m.spread)} · ${bps(m.imp100k)} bps</b></div>
+  ${
+    m.type === "swap"
+      ? `<div><span>Funding (ann.)</span><b>L ${apr(m.sw?.next?.al ?? m.sw?.last?.al)} · S ${apr(m.sw?.next?.as ?? m.sw?.last?.as)}</b><small>${m.fAt && m.sw?.next ? `next ${payTime(m.fAt)}` : "once per trading day"}</small></div>`
+      : `<div><span>Funding (ann.)</span><b>${apr(m.fNext)}</b><small>${m.intS ? `every ${m.intS / 3600} h` : ""}${m.fAt ? ` · next ${untilText(m.fAt)}` : ""}</small></div>`
+  }
+  <div><span>Spread · buy $100K</span><b>${bps(m.spread)} · ${bps(m.imp100k)} bps</b><small>buying $100K: ${costUsd(m.imp100k === null ? null : orderUsd(m.imp100k))} vs mid</small></div>
 </section>
 ${m.p24 && m.p24.n >= MIN_PERSIST ? `<p class="fresh">Last 24 h: Omni's funding was above the other venues' median in <b>${m.p24.above}</b> of ${m.p24.n} snapshots and below it in <b>${m.p24.below}</b> (average gap ${apr(m.p24.avg)}).</p>` : ""}` : ""}
+${m && m.type === "swap" ? swapFundingBox(m) : ""}
 ${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a trade on ${esc(tk)} in dollars →</a></p>` : ""}
 <div class="range" role="group" aria-label="Range">${["1D", "3D", "7D", "30D", "All"].map((r) => `<button data-range="${r}">${r}</button>`).join("")}</div>
 <div id="c-f"></div><section class="chart" id="live-cost"><div class="chart-head"><h3>Cost to trade now</h3><button class="link" id="live-refresh">Refresh</button></div><p class="muted empty">Loading order books…</p></section><div id="c-c"></div><div id="c-hour"></div><div id="c-oi"></div><div id="c-p"></div><div id="c-v"></div>`,
@@ -448,8 +507,14 @@ ${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a 
     const from = range === "1D" ? last - 86400 : range === "3D" ? last - 3 * 86400 : range === "7D" ? last - 7 * 86400 : range === "30D" ? last - 30 * 86400 : -Infinity;
     const r = rows.filter((x) => x.t! >= from);
     const s = (k: string): [number, number | null][] => r.map((x) => [x.t!, x[k] ?? null]);
-    const fund: Series[] = [{ label: "Omni", color: COLOR.omni, points: s("fo"), width: 2.4 }, ...VENUES.map((v) => ({ label: VENUE_LABEL[v], color: COLOR[v], points: s(v) }))];
-    renderChart(document.getElementById("c-f")!, { title: "Funding, annualized", series: fund, fmt: apr, zeroLine: true });
+    const isSwap = m?.type === "swap";
+    const fund: Series[] = isSwap
+      ? [
+          { label: "Long (+ = pays)", color: COLOR.omni, points: s("fo"), width: 2.4 },
+          { label: "Short (+ = receives)", color: "var(--c2)", points: s("fs") },
+        ]
+      : [{ label: "Omni", color: COLOR.omni, points: s("fo"), width: 2.4 }, ...VENUES.map((v) => ({ label: VENUE_LABEL[v], color: COLOR[v], points: s(v) }))];
+    renderChart(document.getElementById("c-f")!, { title: isSwap ? "Swap funding, annualized (recorded from 2 Dec 2026)" : "Funding, annualized", series: fund, fmt: apr, zeroLine: true });
     renderChart(document.getElementById("c-oi")!, {
       title: "Open interest",
       series: [
@@ -503,19 +568,6 @@ async function loadDigest(name: string): Promise<Digest | null> {
   return digestCache.get(name)!;
 }
 
-function digestText(d: Digest): string {
-  const p = d.platform;
-  const tvl = p.then?.tvl && p.now.tvl ? ` TVL ${usd(p.now.tvl)} (${chg(p.now.tvl / p.then.tvl - 1, 1)})` : "";
-  const parts = [`Omni this week (${d.week}):${tvl}`];
-  if (d.newListings.length) parts.push(`New: ${d.newListings.slice(0, 5).map((x) => x.tk.replace(/-PERP$/, "")).join(", ")}${d.newListings.length > 5 ? ` +${d.newListings.length - 5}` : ""}`);
-  const g = d.steadyGaps.slice(0, 3).map((x) => `${x.tk.replace(/-PERP$/, "")} ${x.detail!.above! >= x.detail!.below! ? "↑" : "↓"}${Math.round(x.value * 100)}%`);
-  if (g.length) parts.push(`Steadiest funding gaps vs other venues: ${g.join(", ")}`);
-  const up = d.oiUp[0];
-  if (up) parts.push(`Biggest OI jump: ${up.tk.replace(/-PERP$/, "")} ${chg(up.value, 0)}`);
-  parts.push("omni-tape.vercel.app/#/week");
-  return parts.join("\n");
-}
-
 function digestList(title: string, note: string, rows: DigestRow[], cell: (r: DigestRow) => string, head: string): string {
   return `<section class="chart"><div class="chart-head"><h3>${title}</h3></div><p class="note">${note}</p>${
     rows.length
@@ -524,6 +576,28 @@ function digestList(title: string, note: string, rows: DigestRow[], cell: (r: Di
           .join("")}</tbody></table></div>`
       : `<p class="muted empty">Nothing this week.</p>`
   }</section>`;
+}
+
+const COST_HEAD = `<th class="num">Omni</th><th class="num">Hyperliquid</th><th class="num" title="15-minute snapshots where both venues had a $100K cost">Snapshots</th>`;
+function costCells(r: DigestRow): string {
+  const x = r.detail!;
+  const cell = (v: number | null | undefined) => `<td class="num">${v === null || v === undefined ? DASH : `${costUsd(orderUsd(v))}<div class="nm">${bps(v)} bps</div>`}</td>`;
+  return `${cell(x.omni)}${cell(x.hl)}<td class="num muted">${x.n ?? DASH}</td>`;
+}
+
+/** The week's $100K cost in dollars: the busiest market each way, from the digest's unrounded medians. */
+function weekCost(d: Digest): string {
+  const ex = costExamples(d);
+  if (!ex.length) return "";
+  return `<section class="chart week-cost"><div class="chart-head"><h3>What a $100K market order cost · ${esc(d.week)}</h3></div>
+<div class="cost-ex">${ex
+    .map(
+      (e) => `<div class="cost-card"><div><a class="tk" href="#/m/${encodeURIComponent(e.tk)}">${esc(e.tk)}</a> <span class="muted">${esc(e.name)}</span></div>
+<div class="cost-pair"><span>Omni <b>${costUsd(e.omni)}</b></span><span>Hyperliquid <b>${costUsd(e.hl)}</b></span></div>
+<small><b>${e.cheaper}</b> cheaper by ${costUsd(Math.abs(e.hl - e.omni))} · median of ${e.n} matched snapshots, ${when(d.from).slice(0, 10)} to ${when(d.t).slice(0, 10)}</small></div>`,
+    )
+    .join("")}</div>
+<p class="note">One-way cost of a $100K market order (buy and sell averaged), the median of the week's 15-minute snapshots in which both venues had a figure. Omni: its indicative quote for $100K, with no trading fee; the firm quote on submit can differ. Hyperliquid: its order book plus the 4.5 bps taker fee. Dollars are worked out from the unrounded medians. Shown: the busiest market where each venue was cheaper; full lists below.</p></section>`;
 }
 
 async function viewWeek(which: string) {
@@ -560,6 +634,7 @@ ${
         .join("")}${d.gone.map((x) => `<span class="chip-link gone" title="last seen ${when(x.last)}">− ${esc(x.tk)}</span>`).join("")}</div></section>`
     : ""
 }
+${weekCost(d)}
 ${digestList("Steadiest funding gaps", "Markets with $100K+ daily volume where Omni's funding stayed on one side of the other venues' median for most of the week.", d.steadyGaps, steadyCell, `<th class="num">Omni vs others</th><th class="num">Avg gap</th>`)}
 <div class="two">
 ${digestList("Open interest up", "Markets with $1M+ open interest, change over the window.", d.oiUp, (r) => `<td class="num pos">${chg(r.value, 0)}</td><td class="num">${usd(r.detail!.oiNow)}</td>`, `<th class="num">Change</th><th class="num">OI now</th>`)}
@@ -567,8 +642,8 @@ ${digestList("Open interest down", "Same, largest falls.", d.oiDown, (r) => `<td
 </div>
 ${digestList("Biggest shifts in positioning", "Change in the share of open interest that is long.", d.longShift, (r) => `<td class="num ${r.value > 0 ? "pos" : "neg"}">${pts(r.value)}</td><td class="num">${pct(r.detail!.longNow)}</td>`, `<th class="num">Long share change</th><th class="num">Long now</th>`)}
 <div class="two">
-${digestList("Omni cheaper to trade", "Median one-way cost of a $100K market order over the week, Omni's indicative quote vs Hyperliquid's book + fee. Busiest markets first.", d.omniCheaper, (r) => `<td class="num">${bps(r.detail!.omni)}</td><td class="num">${bps(r.detail!.hl)}</td>`, `<th class="num">Omni bps</th><th class="num">HL bps</th>`)}
-${digestList("Hyperliquid cheaper to trade", "Same comparison, the other way round.", d.omniDearer, (r) => `<td class="num">${bps(r.detail!.omni)}</td><td class="num">${bps(r.detail!.hl)}</td>`, `<th class="num">Omni bps</th><th class="num">HL bps</th>`)}
+${digestList("Omni cheaper to trade", "Median one-way cost of a $100K market order over the week, Omni's indicative quote vs Hyperliquid's book + fee, in dollars (bps below). Busiest markets first.", d.omniCheaper, costCells, COST_HEAD)}
+${digestList("Hyperliquid cheaper to trade", "Same comparison, the other way round.", d.omniDearer, costCells, COST_HEAD)}
 </div>`;
   app.innerHTML = shell("week", body);
   bindShell();
@@ -615,15 +690,15 @@ function viewWatch(): string {
   <td class="num" data-spark></td>
   <td class="num">${usd(m.vol)}</td>
   <td class="num"><span class="skew" style="--l:${ls === null ? 0.5 : ls}"></span>${pct(ls)}</td>
-  ${fcell(m.fNext)}
+  ${omniFundCell(m)}
   ${fcell(venueMedian(m.v))}
   ${persCell(m)}
-  <td class="num">${bps(m.o100k)}</td>
+  ${bpsUsdCell(m.o100k)}
 </tr>`;
   });
   return `<div class="lede"><h1>Watchlist</h1><p>Kept in this browser only. Click ★ to remove a market.</p></div>
 <div class="table-wrap"><table>
-<thead><tr><th>Market</th><th class="num">Mark · 24 h</th><th class="num">24 h</th><th class="num">24h vol</th><th class="num">Long share</th><th class="num" title="Omni's next funding, annualized">Funding</th><th class="num" title="Median funding on the other venues">Elsewhere</th><th class="num" title="How the funding gap behaved over the last 24 h">Last 24 h</th><th class="num" title="Omni one-way cost of a $100K market order, bps">$100K cost</th></tr></thead>
+<thead><tr><th>Market</th><th class="num">Mark · 24 h</th><th class="num">24 h</th><th class="num">24h vol</th><th class="num">Long share</th><th class="num" title="Omni's next funding, annualized">Funding</th><th class="num" title="Median funding on the other venues">Elsewhere</th><th class="num" title="How the funding gap behaved over the last 24 h">Last 24 h</th><th class="num" title="Omni one-way cost of a $100K market order (buy and sell averaged), in basis points; dollars on $100K below">$100K cost, bps</th></tr></thead>
 <tbody>${rows.join("")}</tbody></table></div>`;
 }
 
@@ -813,6 +888,10 @@ async function runCalc(st: CalcState) {
     out.innerHTML = `<p class="warn">No market called ${esc(st.m)} in the latest snapshot. Pick one from the list.</p>`;
     return;
   }
+  if (st.mode === "pair" && m.type === "swap") {
+    out.innerHTML = `<p class="warn">${esc(m.tk)} is a swap and trades only on Omni, so there is no other venue to pair it with. Use "One position".</p>`;
+    return;
+  }
   if (st.mode === "pair" && st.longOn === st.shortOn) {
     out.innerHTML = `<p class="warn">Pick two different venues for the long and the short.</p>`;
     return;
@@ -847,6 +926,11 @@ async function runCalc(st: CalcState) {
   const head = `<p class="count">${esc(m.tk)} · ${usd(st.size)} · held ${st.hold} ${st.unit === "d" ? (st.hold === 1 ? "day" : "days") : st.hold === 1 ? "hour" : "hours"} · negative amounts (green) are money you receive</p>`;
   const foot = `<p class="note">Entry and exit each use the one-way cost of a market order of this size (buy and sell averaged), so the exit is assumed to cost what the entry did. Funding assumes the rate holds for the whole hold; positive rates mean longs pay shorts on all three venues. Omni's numbers come from its indicative quotes ${ago(m ? (snap?.t ?? now) : now)}; its firm quote on submit can differ.</p>`;
 
+  if (st.mode === "one" && m.type === "swap") {
+    out.innerHTML = head + swapCalc(m, st, hours, cost.omni, why.omni);
+    return;
+  }
+
   if (st.mode === "one") {
     const est = CALC_VENUES.map((v) => ({ v, e: legEstimate(st.size, hours, st.side, cost[v], rateNow[v], rateAvg[v]) }));
     const best = est.filter((x) => x.e.totalNow !== null).sort((a, b) => a.e.totalNow! - b.e.totalNow!)[0]?.v;
@@ -875,6 +959,31 @@ ${line("<b>Total over the hold</b>", `<b class="${(p.totalNow ?? 0) < 0 ? "pos" 
 ${line("Hold needed to cover trading cost", hoursText(p.breakEvenHoursNow), hoursText(p.breakEvenHoursAvg))}
 </tbody></table></div>
 <p class="note">Cost notes: ${CALC_LABEL[st.longOn]}: ${esc(why[st.longOn])}; ${CALC_LABEL[st.shortOn]}: ${esc(why[st.shortOn])}. The two legs offset price moves only while both stay open; each venue margins its leg separately, and venues settle funding on different schedules (Omni 1–8 h, Hyperliquid and Lighter hourly).</p>${foot}`;
+}
+
+/** One swap position on Omni: open and close, plus only the funding payment Omni has published. */
+function swapCalc(m: MarketRow, st: CalcState, hours: number, oneWay: number | null, costNote: string): string {
+  const now = Date.now() / 1000;
+  const h = swapHold(st.size, st.side, now, hours, m.sw?.next ?? null, m.fAt);
+  const entry = oneWay === null ? null : fillUsd(st.size, oneWay);
+  const total = entry === null || h.known === null ? null : 2 * entry + h.known;
+  const rate = h.status === "in-hold" ? payRate(st.side === "long" ? m.sw!.next!.l : m.sw!.next!.s) : "";
+  const youDo = (x: number) => (x === 0 ? "you pay nothing" : x > 0 ? `you pay <b>${money(x)}</b>` : `you receive <b class="pos">${money(-x)}</b>`);
+  const fundLine =
+    h.status === "in-hold"
+      ? `Your hold includes the payment on <b>${payTime(h.nextAt!)}</b> (${untilText(h.nextAt!)}): at the published ${st.side} rate of ${rate}, ${youDo(h.known!)}.${
+          h.later > 0
+            ? ` It also runs through about ${h.later} more daily close${h.later === 1 ? "" : "s"}; Omni has not published ${h.later === 1 ? "that rate" : "those rates"} yet, so ${h.later === 1 ? "it is" : "they are"} left out and the total covers only the known part.`
+            : ""
+        }`
+      : h.status === "after-hold"
+        ? `No funding payment falls inside your hold: the next one is on ${payTime(h.nextAt!)}, after you close, so funding is $0.`
+        : `Omni has not published the next payment's rates yet (it does so after each payment), so funding is not included.`;
+  return `<div class="table-wrap"><table class="calc-table">
+<thead><tr><th>Venue</th><th class="num">Open</th><th class="num">Close</th><th class="num">Funding (published)</th><th class="num">Total known</th></tr></thead>
+<tbody><tr class="best"><td><b>Omni</b> <span class="muted">swap, ${st.side}</span><div class="nm">${esc(costNote)}</div></td>${moneyCell(entry)}${moneyCell(entry)}${moneyCell(h.known)}${moneyCell(total, "strong")}</tr></tbody></table></div>
+<p class="swap-calc-line">${fundLine}</p>
+<p class="note">Swaps pay funding once per trading day at the daily close (about 17:00 New York), with separate long and short rates; only the next payment is published. A payment that covers a weekend or holiday already includes those days, so nothing is multiplied again. Holding through a payment means being open at that close. Swaps trade only on Omni, so Hyperliquid and Lighter are not compared. Omni's open/close cost comes from its indicative quotes; its firm quote on submit can differ.</p>`;
 }
 
 // ---------- live order books (market page) ----------
@@ -1109,20 +1218,22 @@ function dropOut(st: DropState, errs: DropErrors): string {
   const tgt = st.target > 0 && !errs.target;
   const mine = (x: number) => (eligible ? money(x) : DASH);
   const flt = tgeFloat(st.share);
-  const cards = `<section class="kpis drop-kpis">
-  <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b></div>
-  <div><span>Your ${pointsLabel(st.points)} ${pointWord(st.points)}</span>${eligible ? `<b>${money(per * st.points)}</b>` : `<b class="neg">Not eligible</b><small>Variational's minimum to claim is ${MIN_POINTS} point</small>`}</div>
-  <div><span>${tgt ? `Points for ${money(st.target)}` : "Your share of the drop"}</span><b>${tgt ? needText(st, st.fdv) : eligible ? shareLabel(st.points, st.total) : DASH}</b></div>
-  <div><span>VAR market cap at TGE</span><b>${mcapRange(st.fdv, flt)}</b>${flt ? `<small>${pctRange(flt)} of supply trading</small>` : ""}</div>
-</section>`;
+  const cards = `<section class="drop-result" aria-label="Estimate">
+<p class="drop-assume"><b>Scenario, not a forecast:</b> ${esc(dropAssumption(st))}.</p>
+<div class="kpis drop-kpis">
+  <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b><small>estimate</small></div>
+  <div><span>Your drop · ${pointsLabel(st.points)} ${pointWord(st.points)}</span>${eligible ? `<b>${money(per * st.points)}</b><small>estimate, if split by points</small>` : `<b class="neg">Not eligible</b><small>Variational's minimum to claim is ${MIN_POINTS} point</small>`}</div>
+  <div><span>${tgt ? `Points for ${money(st.target)}` : "Your share of the drop"}</span><b>${tgt ? needText(st, st.fdv) : eligible ? shareLabel(st.points, st.total) : DASH}</b><small>of ${totalLabel(st.total)} points</small></div>
+  <div><span>Day-one market cap · example</span><b>${mcapRange(st.fdv, flt)}</b>${flt ? `<small>if ${pctRange(flt)} of supply trades on day one</small>` : ""}</div>
+</div></section>`;
 
   const cells = (fdv: number) => {
     const p = perPoint(fdv, st.total, st.share);
     return `<td class="num">${fdvLabel(fdv)}</td><td class="num">${perPtText(p)}</td><td class="num strong">${mine(p * st.points)}</td>${tgt ? `<td class="num">${needText(st, fdv, true)}</td>` : ""}`;
   };
   const tgtTh = tgt ? `<th class="num">Points for ${money(st.target)}</th>` : "";
-  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><p class="note">Market cap at TGE counts only the VAR that can trade on day one: the ${sharePctLabel(st.share)} airdrop at least, up to half the supply if the whole ecosystem reserve were released; team and investor tokens stay locked for 12 months.</p><div class="table-wrap flat"><table class="calc-table">
-<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th class="num">Market cap at TGE</th></tr></thead>
+  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><p class="note">Every row assumes the ${sharePctLabel(st.share)} airdrop is split in proportion to points among ${totalLabel(st.total)} total points. The day-one market cap is an example, not a known number: the ${sharePctLabel(st.share)} is the airdrop's share of supply (unlocked at TGE), but how much of it actually trades on day one is not known. The range runs from all of the airdrop trading to half the supply (if the 18% ecosystem reserve were released too); team and investor tokens (50%) stay locked for 12 months.</p><div class="table-wrap flat"><table class="calc-table">
+<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th class="num">Day-one market cap (example)</th></tr></thead>
 <tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}<td class="num muted">${mcapRange(f, flt)}</td></tr>`).join("")}</tbody></table></div></section>`;
 
   const PEAK = BENCHMARKS.find(isOutlier) ?? BENCHMARKS[0];
@@ -1171,10 +1282,15 @@ function costOut(st: DropState, errs: DropErrors, live: number | null): string {
 }
 
 /** The exact text Share on X posts; same labels as the cards. */
+/** The one assumption behind every dollar figure, worded the same on the card and in the X text. */
+function dropAssumption(st: DropState): string {
+  return `${fdvLabel(st.fdv)} FDV, the ${sharePctLabel(st.share)} airdrop split in proportion to points among ${totalLabel(st.total)} total points`;
+}
+
 function dropTweet(st: DropState): string {
   const per = perPoint(st.fdv, st.total, st.share);
   const value = st.points >= MIN_POINTS ? `≈ ${money(per * st.points)}` : `= not eligible (minimum ${MIN_POINTS} point)`;
-  return `${pointsLabel(st.points)} Variational ${pointWord(st.points)} at a ${fdvLabel(st.fdv)} VAR FDV ${value} (${perPtText(per)}/pt, ${sharePctLabel(st.share)} airdrop, ${totalLabel(st.total)} total points). My scenario on Omni Tape:`;
+  return `VAR airdrop scenario (an estimate, not a forecast): ${pointsLabel(st.points)} Variational ${pointWord(st.points)} ${value} (${perPtText(per)}/pt) at ${dropAssumption(st)}. Mine on Omni Tape:`;
 }
 
 function bindDrop() {
@@ -1316,7 +1432,11 @@ async function route() {
     app.innerHTML = shell(which, which === "funding" ? viewFunding() : which === "cost" ? viewCost() : which === "about" ? viewAbout() : viewMarkets());
     bindShell();
     if (which !== "about") bindList(which === "funding" ? gaps : which === "cost" ? costs : list, render);
-    if (which === "markets") fillPlatform();
+    if (which === "markets") {
+      const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
+      if (pw && matchMedia("(max-width: 760px)").matches) pw.open = false;
+      fillPlatform();
+    }
   };
   render();
   window.scrollTo(0, 0);
@@ -1357,6 +1477,7 @@ async function boot() {
     document.querySelectorAll<HTMLElement>(`[data-star="${CSS.escape(tk)}"]`).forEach((el) => (el.outerHTML = star(tk)));
     const nav = document.getElementById("nav-watch");
     if (nav) nav.innerHTML = `★ Watchlist${watch.size ? ` <span class="badge">${watch.size}</span>` : ""}`;
+    document.querySelectorAll<HTMLElement>(".watch-link").forEach((el) => (el.textContent = `★ Watchlist${watch.size ? ` (${watch.size})` : ""}`));
   });
   await route();
   await load;
