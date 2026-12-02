@@ -6,7 +6,7 @@ import { bookCost, midOf, parseHlBook, parseLighterBook, TAKER_FEE, type Level }
 import { normalizeSymbol } from "./lib/venues.ts";
 import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
 import { byHour, legEstimate, omniCostAt, pairEstimate, trailingMean, type Side } from "./lib/calc.ts";
-import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, MIN_POINTS, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
+import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type Venue } from "./lib/types.ts";
 
@@ -1065,7 +1065,7 @@ function viewDrop(): string {
 <li><b>Estimated total ${pointsLabel(DEFAULT_TOTAL_POINTS)} (our estimate, not official):</b> starts from "at least 10.2 million points" after the 13 November 2026 distribution, as counted by <a href="https://beincrypto.com/variational-airdrop-point-worth-after-raise/" target="_blank" rel="noopener">BeInCrypto (19 Nov 2026)</a> from the 3M retroactive points plus 150K each Friday. Adding the official 150K for the six Fridays left in 2026 (20 Nov – 25 Dec) gives ~11.1M. An earlier TGE means fewer points and more per point. The separate <a href="https://docs.variational.io/omni/trader-rewards" target="_blank" rel="noopener">trader rewards campaign</a> (from 12 August 2026, capped at 150,000 campaign points) is not counted here; if its points come on top of the weekly drops, the real total is higher. Change it if you have a better number.</li>
 <li><b>Minimum balance (official):</b> the announcement says an account needs at least ${MIN_POINTS} point to sign the VAR terms and claim the genesis airdrop; below that the page shows no personal estimate.</li>
 <li><b>Boosts and referrals (official, <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a>):</b> pre-launch traders earn 10% more points, reward tiers add 0–5%, and a referrer earns 1 point for every 10 points their referrals earn. Enter your balance as shown in the app; these are already in it.</li>
-<li><b>Benchmarks:</b> daily UTC closes, scanned from each token's launch through ${BENCH_SCANNED_THROUGH}, from <a href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint" target="_blank" rel="noopener">Hyperliquid's candle API</a> (HYPE/USDC spot) and <a href="https://apidocs.lighter.xyz/" target="_blank" rel="noopener">Lighter's candle API</a> (LIT/USDC spot). CoinGecko lists intraday extremes outside these (HYPE $3.81 low on launch day, LIT $7.86 in its first minutes), which were thin.</li>
+<li><b>Benchmarks:</b> daily UTC closes, scanned from each token's launch through ${BENCH_SCANNED_THROUGH}, from <a href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint" target="_blank" rel="noopener">Hyperliquid's candle API</a> (HYPE/USDC spot) and <a href="https://apidocs.lighter.xyz/" target="_blank" rel="noopener">Lighter's candle API</a> (LIT/USDC spot). CoinGecko lists intraday extremes outside these (HYPE $3.81 low on launch day, LIT $7.86 in its first minutes), which were thin. Market cap uses <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>'s circulating supply for that day (HYPE ~222M at its peak, LIT 250M); CoinGecko's free history starts 365 days back, so HYPE's 2024 rows show none.</li>
 <li>Any sybil filtering or later rule changes (Variational reserves the right to modify points) change the real numbers. This page keeps nothing: your inputs live only in the link.</li>
 </ul></section>`;
 }
@@ -1093,13 +1093,20 @@ function dropOut(st: DropState, errs: DropErrors): string {
 <thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}</tr></thead>
 <tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}</tr>`).join("")}</tbody></table></div></section>`;
 
+  const PEAK = BENCHMARKS.find(isOutlier) ?? BENCHMARKS[0];
+  const mcapCell = (x: (typeof BENCHMARKS)[number]) => {
+    const m = benchMcap(x);
+    if (m == null) return `<td class="num muted" title="CoinGecko's free history covers the last 365 days only">${DASH}</td>`;
+    return `<td class="num">${fdvLabel(m)}<small class="muted"> ${Math.round((x.circ! / 1e9) * 100)}% trading</small></td>`;
+  };
   const bench = `<section class="chart"><div class="chart-head"><h3>If VAR traded where HYPE and LIT did</h3></div>
 <p class="note">VAR's FDV set equal to each token's FDV on that day: price × 1B max supply, daily UTC close on the token's own spot market, scanned from launch through ${BENCH_SCANNED_THROUGH} (sources under Assumptions). The ${sharePctLabel(st.share)} VAR share is applied, not HYPE's ${BENCH_AIRDROP.HYPE * 100}% or LIT's ${BENCH_AIRDROP.LIT * 100}%. Launch days come first; lows are the lowest daily close after launch day. "Use" applies that FDV above, including values past the slider's $10B end.</p>
+<p class="note">Market cap counts only the tokens trading that day, the figure most price lists show. At its peak HYPE had ${fdvLabel(PEAK.fdv)} FDV but about ${fdvLabel(benchMcap(PEAK) ?? 0)} market cap: roughly three quarters of its supply was not trading yet. Rows tagged <span class="tag outlier">outlier</span> sit above the slider's $10B end, a valuation only a few tokens have reached; read them as a ceiling, not a typical launch. The drop still uses FDV, because VAR's share is a share of the whole supply.</p>
 <div class="table-wrap flat"><table class="calc-table">
-<thead><tr><th>Token</th><th>Moment</th><th>Date</th><th class="num">Price</th><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th></th></tr></thead>
+<thead><tr><th>Token</th><th>Moment</th><th>Date</th><th class="num">Price</th><th class="num">Market cap</th><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th></th></tr></thead>
 <tbody>${BENCHMARKS.map(
     (x) =>
-      `<tr class="bench pick ${x.fdv === st.fdv ? "best" : ""}" data-bfdv="${x.fdv}"><td><b>${x.token}</b></td><td class="nm" ${x.note ? `title="${esc(x.note)}"` : ""}>${x.label}</td><td>${x.date}</td><td class="num">$${x.price}</td>${cells(x.fdv)}<td><button type="button" class="use" data-bfdv="${x.fdv}" aria-label="Use ${x.token} ${esc(x.label.toLowerCase())} FDV, ${fdvLabel(x.fdv)}">${x.fdv === st.fdv ? "In use" : "Use this FDV"}</button></td></tr>`,
+      `<tr class="bench pick ${x.fdv === st.fdv ? "best" : ""}" data-bfdv="${x.fdv}"><td><b>${x.token}</b></td><td class="nm" ${x.note ? `title="${esc(x.note)}"` : ""}>${x.label}${isOutlier(x) ? ` <span class="tag outlier" title="FDV above $10B: a valuation only a few tokens have reached">outlier</span>` : ""}</td><td>${x.date}</td><td class="num">$${x.price}</td>${mcapCell(x)}${cells(x.fdv)}<td><button type="button" class="use" data-bfdv="${x.fdv}" aria-label="Use ${x.token} ${esc(x.label.toLowerCase())} FDV, ${fdvLabel(x.fdv)}">${x.fdv === st.fdv ? "In use" : "Use this FDV"}</button></td></tr>`,
   ).join("")}</tbody></table></div></section>`;
 
   return cards + scen + bench;

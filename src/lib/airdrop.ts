@@ -236,20 +236,41 @@ export interface Benchmark {
   date: string;
   price: number;
   fdv: number;
+  /** Tokens trading that day (CoinGecko circulating supply); null when CoinGecko's free history doesn't reach back that far. */
+  circ: number | null;
   note?: string;
 }
 export const SUPPLY = 1e9;
-const b = (token: Benchmark["token"], label: string, date: string, price: number, note?: string): Benchmark => ({ token, label, date, price, fdv: price * SUPPLY, note });
+const b = (token: Benchmark["token"], label: string, date: string, price: number, circ: number | null, note?: string): Benchmark => ({
+  token,
+  label,
+  date,
+  price,
+  fdv: price * SUPPLY,
+  circ,
+  note,
+});
 
+/** Price x circulating supply that day, or null when unknown. */
+export function benchMcap(x: Benchmark): number | null {
+  return x.circ == null ? null : x.price * x.circ;
+}
+/** A benchmark FDV past the slider's end: a top-tier valuation, not a typical launch. */
+export function isOutlier(x: Benchmark): boolean {
+  return x.fdv > FDV_MAX;
+}
+
+// Circulating supply: CoinGecko daily market cap / price for that day
+// (public API, last 365 days only, read 2026-12-02).
 // Launch days first: they answer "what if VAR opened where HYPE or LIT did".
 // Lows use the same rule for both tokens: lowest daily close after launch day.
 export const BENCHMARKS: Benchmark[] = [
-  b("HYPE", "Launch day close", "2024-11-29", 6.25, "opened near $2 in the genesis auction, closed day one at $6.25"),
-  b("LIT", "Launch day close", "2025-12-30", 2.58),
-  b("HYPE", "Lowest close after launch day", "2024-12-02", 8.43, "HYPE never closed below its launch day"),
-  b("LIT", "Lowest close after launch day", "2026-03-30", 0.81),
-  b("HYPE", "Highest close", "2026-09-22", 97.2),
-  b("LIT", "Highest close", "2026-09-23", 5.3),
+  b("HYPE", "Launch day close", "2024-11-29", 6.25, null, "opened near $2 in the genesis auction, closed day one at $6.25"),
+  b("LIT", "Launch day close", "2025-12-30", 2.58, 250e6),
+  b("HYPE", "Lowest close after launch day", "2024-12-02", 8.43, null, "HYPE never closed below its launch day"),
+  b("LIT", "Lowest close after launch day", "2026-03-30", 0.81, 250e6),
+  b("HYPE", "Highest close", "2026-09-22", 97.2, 222.4e6),
+  b("LIT", "Highest close", "2026-09-23", 5.3, 250e6),
 ];
 
 /** Share of supply each benchmark token airdropped at launch, for context. */

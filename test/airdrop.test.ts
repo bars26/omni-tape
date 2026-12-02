@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   BENCHMARKS,
+  benchMcap,
+  isOutlier,
   breakEvenFdv,
   ceil4,
   coreError,
@@ -218,6 +220,18 @@ describe("benchmarks", () => {
     for (const b of BENCHMARKS) expect(b.fdv).toBeCloseTo(b.price * 1e9);
     expect(BENCHMARKS.slice(0, 2).map((b) => b.label)).toEqual(["Launch day close", "Launch day close"]);
     expect(DEFAULT_TOTAL_POINTS).toBe(10.2e6 + 6 * 150_000);
+  });
+  it("show market cap where circulating supply is known and tag only the HYPE peak", () => {
+    const peak = BENCHMARKS.find((b) => b.token === "HYPE" && b.label === "Highest close")!;
+    expect(isOutlier(peak)).toBe(true);
+    expect(BENCHMARKS.filter(isOutlier)).toEqual([peak]);
+    expect(benchMcap(peak)! / 1e9).toBeCloseTo(21.6, 1);
+    expect(benchMcap(peak)!).toBeLessThan(peak.fdv / 4);
+    for (const b of BENCHMARKS) {
+      const m = benchMcap(b);
+      if (m != null) expect(m).toBeLessThanOrEqual(b.fdv);
+      else expect(b.token).toBe("HYPE");
+    }
   });
 });
 
