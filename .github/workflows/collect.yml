@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  issues: write # the watch step opens one when Variational's pages change
 
 concurrency:
   group: collect
@@ -31,6 +32,18 @@ jobs:
           fi
       - name: Take a snapshot
         run: node scripts/collect.ts data
+      - name: Watch Variational's docs and blog (first run of each hour)
+        # Never let the watch hold up the snapshot.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%M)" -ge 15 ] && [ -f data/watch/state.json ]; then echo "watched this hour already"; exit 0; fi
+          node scripts/watch.ts data "$RUNNER_TEMP/watch-issue"
+          # Open the issue before publishing: a failed push then repeats it, which beats missing it.
+          if [ -f "$RUNNER_TEMP/watch-issue/title.txt" ]; then
+            gh issue create --repo "${{ github.repository }}" --title "$(cat "$RUNNER_TEMP/watch-issue/title.txt")" --body-file "$RUNNER_TEMP/watch-issue/body.md"
+          fi
       - name: Publish
         working-directory: data
         run: |

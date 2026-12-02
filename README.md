@@ -26,6 +26,8 @@ No key needed:
 
 CSV columns: `t` (unix seconds), `mark`, `vol` (24h, USD), `oiL`/`oiS` (long/short open interest, USD), `fo` (Omni next funding, annualized), `hl`, `dydx`, `binance`, `bybit`, `lighter` (annualized funding), `spread` (bps), `imp100k` (cost of buying $100K vs mid, bps). An empty cell means the source did not report it; nothing is filled with zero.
 
+**Watching Variational's pages.** Once an hour the collect job also runs [`scripts/watch.ts`](scripts/watch.ts): it compares Variational's docs (the $VAR token page, the airdrop terms, points, fees, funding rates and the docs page list) and the blog's post list with the copies in `watch/` on the data branch, and opens a GitHub issue with the diff when one changes, so the VAR page can follow a new registration cutoff or tokenomics update. A page that fails to load never counts as a change.
+
 Notes: small coins listed in multiples (`kPEPE`, `1000PEPE`) are matched by base symbol, since a funding rate does not depend on the multiple. Omni swaps (indices, commodities) are not compared with other venues.
 
 ## Run it
