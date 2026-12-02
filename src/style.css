@@ -218,7 +218,13 @@ form.calc .go { font: inherit; font-weight: 600; color: #fff; background: var(--
 .drop-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .drop-chips button { font: inherit; font-size: 12px; background: var(--bg); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 .drop-chips button.on { color: var(--ink); border-color: var(--omni); }
-.drop-kpis { grid-template-columns: repeat(3, 1fr); }
+.drop-kpis { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 760px) { .drop-kpis { grid-template-columns: repeat(2, 1fr); } .drop-kpis > div:last-child { grid-column: auto; } }
+.reg-box { border-left: 3px solid var(--omni); }
+.reg-box .reg-left { margin: 2px 0 8px; font-size: 14px; }
+.reg-box .reg-left b { font-variant-numeric: tabular-nums; }
+.reg-more summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
+.reg-list { margin: 8px 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; }
 .calc-table tr.pick { cursor: pointer; }
 .calc-table tr.pick:hover td { background: color-mix(in srgb, var(--omni) 5%, transparent); }
 .drop-share { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }

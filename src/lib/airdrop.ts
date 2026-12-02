@@ -275,3 +275,36 @@ export const BENCHMARKS: Benchmark[] = [
 
 /** Share of supply each benchmark token airdropped at launch, for context. */
 export const BENCH_AIRDROP: Record<Benchmark["token"], number> = { HYPE: 0.31, LIT: 0.25 };
+
+// ---------- registration and supply at TGE ----------
+
+/** Final registration deadline (Airdrop Terms 3.C, 1 Dec 2026): unregistered allocations are forfeited. */
+export const REG_DEADLINE = Date.UTC(2027, 1, 27, 0, 0, 0);
+/** Cutoff for the TGE wave; null until Variational announces it (promised "in the coming weeks"). */
+export const TGE_CUTOFF: number | null = null;
+
+/** Days, hours and minutes left until `t`, or null once it has passed. */
+export function timeLeft(t: number, now: number): { days: number; hours: number; mins: number } | null {
+  const ms = t - now;
+  if (!(ms > 0)) return null;
+  const mins = Math.floor(ms / 60_000);
+  return { days: Math.floor(mins / 1440), hours: Math.floor((mins % 1440) / 60), mins: mins % 60 };
+}
+export function timeLeftLabel(t: number, now: number): string {
+  const l = timeLeft(t, now);
+  if (!l) return "closed";
+  if (l.days > 0) return `${l.days} ${l.days === 1 ? "day" : "days"} ${l.hours} h`;
+  return `${l.hours} h ${l.mins} min`;
+}
+
+/**
+ * Share of supply trading at TGE, per docs.variational.io/token/usdvar: the
+ * genesis airdrop is fully unlocked, team and investors (50%) are locked for
+ * 12 months, and the 18% ecosystem reserve is spent at the Foundation's
+ * discretion. So the float is at least the airdrop share and at most half.
+ */
+export const TEAM_LOCKED = 0.5;
+export function tgeFloat(share: number): { lo: number; hi: number } | null {
+  if (!(share > 0) || share > 1) return null;
+  return { lo: share, hi: Math.max(share, 1 - TEAM_LOCKED) };
+}

@@ -3,6 +3,10 @@ import {
   BENCHMARKS,
   benchMcap,
   isOutlier,
+  REG_DEADLINE,
+  tgeFloat,
+  timeLeft,
+  timeLeftLabel,
   breakEvenFdv,
   ceil4,
   coreError,
@@ -264,5 +268,22 @@ describe("follow-up: blank params, total minimum, precision", () => {
     expect(dropErrors(ok)).toEqual({});
     expect(sharePctLabel(reopen(ok).share)).toBe("32.12345678%");
     expect(perPoint(1e9, 11.1e6, reopen(ok).share)).toBeCloseTo(perPoint(1e9, 11.1e6, ok.share), 9);
+  });
+});
+
+describe("registration and supply at TGE", () => {
+  it("counts down to 27 Feb 2027 00:00 UTC and says closed after", () => {
+    expect(new Date(REG_DEADLINE).toISOString()).toBe("2027-02-27T00:00:00.000Z");
+    const now = Date.UTC(2026, 11, 2, 7, 30);
+    expect(timeLeft(REG_DEADLINE, now)).toEqual({ days: 86, hours: 16, mins: 30 });
+    expect(timeLeftLabel(REG_DEADLINE, now)).toBe("86 days 16 h");
+    expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE - 90 * 60_000)).toBe("1 h 30 min");
+    expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE)).toBe("closed");
+  });
+  it("puts the TGE float between the airdrop share and half the supply", () => {
+    expect(tgeFloat(0.32)).toEqual({ lo: 0.32, hi: 0.5 });
+    expect(tgeFloat(0.6)).toEqual({ lo: 0.6, hi: 0.6 });
+    expect(tgeFloat(NaN)).toBeNull();
+    expect(tgeFloat(0)).toBeNull();
   });
 });

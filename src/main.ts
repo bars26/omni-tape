@@ -6,7 +6,7 @@ import { bookCost, midOf, parseHlBook, parseLighterBook, TAKER_FEE, type Level }
 import { normalizeSymbol } from "./lib/venues.ts";
 import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
 import { byHour, legEstimate, omniCostAt, pairEstimate, trailingMean, type Side } from "./lib/calc.ts";
-import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
+import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type Venue } from "./lib/types.ts";
 
@@ -1010,6 +1010,34 @@ function bindList(st: ListState, rerender: () => void) {
 
 /** Variational on X, 24 Sep 2026: VAR tokenomics, 150K points a week, 1-point minimum. */
 const VAR_ANNOUNCEMENT = "https://x.com/variational_io/status/2102929439063765192";
+/** Variational on X, 1 Dec 2026: airdrop registration open. */
+const VAR_REG_POST = "https://x.com/variational_io/status/2127836109665353740";
+const VAR_TERMS = "https://docs.variational.io/token/airdrop-terms-and-conditions";
+const VAR_TOKEN_DOC = "https://docs.variational.io/token/usdvar";
+const pctRange = (r: { lo: number; hi: number }) => (r.lo === r.hi ? sharePctLabel(r.lo) : `${+(r.lo * 100).toFixed(2)}–${+(r.hi * 100).toFixed(2)}%`);
+const mcapRange = (fdv: number, r: { lo: number; hi: number } | null) =>
+  !r ? DASH : r.lo === r.hi ? fdvLabel(fdv * r.lo) : `${fdvLabel(fdv * r.lo)}–${fdvLabel(fdv * r.hi)}`;
+
+/** Registration countdown text; the TGE-wave cutoff joins it once announced. */
+function regLeft(now = Date.now()): string {
+  const final = `Final deadline in <b>${timeLeftLabel(REG_DEADLINE, now)}</b>`;
+  return TGE_CUTOFF === null ? `${final} · TGE-wave cutoff not announced yet` : `TGE-wave cutoff in <b>${timeLeftLabel(TGE_CUTOFF, now)}</b> · ${final}`;
+}
+
+function regBox(): string {
+  return `<section class="chart reg-box" aria-labelledby="reg-h"><div class="chart-head"><h3 id="reg-h">Register to claim: open until 27 Feb 2027, 00:00 UTC</h3></div>
+<p class="reg-left" id="reg-left" aria-live="off">${regLeft()}</p>
+<p>Points only turn into VAR for wallets that register and sign the airdrop terms. Variational <a href="${VAR_REG_POST}" target="_blank" rel="noopener">opened registration on 1 December 2026</a>; allocations of wallets that never register are forfeited.</p>
+<details class="reg-more"><summary>What registering involves: two waves, official app only, who is excluded</summary><ul class="reg-list">
+<li><b>Two waves.</b> Register before the first cutoff and the tokens arrive at TGE; register after it and they come in a later distribution. Variational has not announced that cutoff yet and says it will come with the TGE and tokenomics details in the coming weeks, so registering early is the safe choice.</li>
+<li><b>Only in the official app.</b> Register at <a href="https://omni.variational.io" target="_blank" rel="noopener">omni.variational.io</a>: connect the wallet that holds your points and sign the terms. You pay any gas. No other site, form or DM is part of it.</li>
+<li><b>Never an exchange deposit address.</b> Tokens go to the wallet that registered, once, and cannot be redirected.</li>
+<li><b>Excluded:</b> people in or from the US, Canada, Taiwan, mainland China and sanctioned regions; anyone under 18. VPNs, proxies and Tor are not allowed, and Variational may ask some wallets for KYC.</li>
+<li><b>One person, one share.</b> Wallets Variational judges to be under common control may be merged, cut or voided.</li>
+</ul></details>
+<p class="note">A summary of the <a href="${VAR_TERMS}" target="_blank" rel="noopener">VAR Airdrop Terms</a> (updated 1 December 2026), not legal advice; the terms decide. The deadline may be extended by Variational.</p>
+</section>`;
+}
 
 const perPtText = (x: number) =>
   !Number.isFinite(x) ? DASH : x === 0 ? "$0" : x >= 1000 ? `$${Math.round(x).toLocaleString("en-US")}` : x >= 10 ? `$${x.toFixed(1)}` : x >= 1 ? `$${x.toFixed(2)}` : `$${x.toPrecision(2)}`;
@@ -1037,6 +1065,7 @@ function viewDrop(): string {
     `<input type="number" step="any" data-d="${k}" value="${v === null || !Number.isFinite(v) ? "" : v}" ${extra}>`;
   const err = (k: string) => `<small class="field-err" data-err="${k}" role="alert"></small>`;
   return `<div class="lede"><h1>VAR points → airdrop estimate</h1><p>Type your Variational points and pick an FDV to see what they might be worth at TGE, next to where HYPE and LIT traded at launch, at their lows and at their peaks. Arithmetic on public numbers, not a prediction and not advice.</p></div>
+${regBox()}
 <form class="calc" id="drop-form" onsubmit="return false">
   <label>Your points${num("pts", st.points)}${err("pts")}</label>
   <label>Target (USD, optional)${num("target", st.target || null, 'placeholder="e.g. 5000"')}${err("target")}</label>
@@ -1060,10 +1089,11 @@ function viewDrop(): string {
 </section>
 <section class="drop-share"><button type="button" class="go" id="drop-copy">Copy link to my scenario</button><a class="go" id="drop-x" target="_blank" rel="noopener">Share on X</a><span class="muted" id="drop-copied" aria-live="polite"></span></section>
 <section class="chart"><div class="chart-head"><h3>Assumptions</h3></div><ul class="note drop-notes">
-<li><b>Airdrop share 32% (official):</b> the genesis distribution in <a href="${VAR_ANNOUNCEMENT}" target="_blank" rel="noopener">Variational's 24 September 2026 VAR announcement</a>, proportional to points and fully unlocked at TGE. Total supply is not public, so the math uses FDV directly.</li>
+<li><b>Airdrop share 32% (official):</b> the genesis distribution in <a href="${VAR_ANNOUNCEMENT}" target="_blank" rel="noopener">Variational's 24 September 2026 VAR announcement</a> and the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">$VAR token page</a>, proportional to points and fully unlocked at TGE. The airdrop terms let Variational add lock-ups later. Total supply is not public, so the math uses FDV directly.</li>
+<li><b>Supply at TGE (official split):</b> the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">token page</a> gives 32% genesis airdrop, 18% ecosystem reserve (released at the Foundation's discretion) and 50% team and investors (locked 12 months after TGE, then unlocking over at least three years). Market cap at TGE therefore uses 32% to 50% of the FDV; the page also says treasury revenue will buy back and burn VAR.</li>
 <li><b>Weekly points (official):</b> the same announcement says 150,000 points are distributed each week until TGE, which is set for Q4 2026. The <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a> add that drops land every Friday at 00:00 UTC and end no later than the end of Q4 2026.</li>
 <li><b>Estimated total ${pointsLabel(DEFAULT_TOTAL_POINTS)} (our estimate, not official):</b> starts from "at least 10.2 million points" after the 13 November 2026 distribution, as counted by <a href="https://beincrypto.com/variational-airdrop-point-worth-after-raise/" target="_blank" rel="noopener">BeInCrypto (19 Nov 2026)</a> from the 3M retroactive points plus 150K each Friday. Adding the official 150K for the six Fridays left in 2026 (20 Nov – 25 Dec) gives ~11.1M. An earlier TGE means fewer points and more per point. The separate <a href="https://docs.variational.io/omni/trader-rewards" target="_blank" rel="noopener">trader rewards campaign</a> (from 12 August 2026, capped at 150,000 campaign points) is not counted here; if its points come on top of the weekly drops, the real total is higher. Change it if you have a better number.</li>
-<li><b>Minimum balance (official):</b> the announcement says an account needs at least ${MIN_POINTS} point to sign the VAR terms and claim the genesis airdrop; below that the page shows no personal estimate.</li>
+<li><b>Minimum balance and registration (official):</b> the announcement says an account needs at least ${MIN_POINTS} point to sign the VAR terms and claim the genesis airdrop; below that the page shows no personal estimate. The estimate assumes your wallet registers by the deadline above; points are not an entitlement, and Variational may adjust them or the allocation.</li>
 <li><b>Boosts and referrals (official, <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a>):</b> pre-launch traders earn 10% more points, reward tiers add 0–5%, and a referrer earns 1 point for every 10 points their referrals earn. Enter your balance as shown in the app; these are already in it.</li>
 <li><b>Benchmarks:</b> daily UTC closes, scanned from each token's launch through ${BENCH_SCANNED_THROUGH}, from <a href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint" target="_blank" rel="noopener">Hyperliquid's candle API</a> (HYPE/USDC spot) and <a href="https://apidocs.lighter.xyz/" target="_blank" rel="noopener">Lighter's candle API</a> (LIT/USDC spot). CoinGecko lists intraday extremes outside these (HYPE $3.81 low on launch day, LIT $7.86 in its first minutes), which were thin. Market cap uses <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>'s circulating supply for that day (HYPE ~222M at its peak, LIT 250M); CoinGecko's free history starts 365 days back, so HYPE's 2024 rows show none.</li>
 <li>Any sybil filtering or later rule changes (Variational reserves the right to modify points) change the real numbers. This page keeps nothing: your inputs live only in the link.</li>
@@ -1078,10 +1108,12 @@ function dropOut(st: DropState, errs: DropErrors): string {
   const eligible = st.points >= MIN_POINTS;
   const tgt = st.target > 0 && !errs.target;
   const mine = (x: number) => (eligible ? money(x) : DASH);
+  const flt = tgeFloat(st.share);
   const cards = `<section class="kpis drop-kpis">
   <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b></div>
   <div><span>Your ${pointsLabel(st.points)} ${pointWord(st.points)}</span>${eligible ? `<b>${money(per * st.points)}</b>` : `<b class="neg">Not eligible</b><small>Variational's minimum to claim is ${MIN_POINTS} point</small>`}</div>
   <div><span>${tgt ? `Points for ${money(st.target)}` : "Your share of the drop"}</span><b>${tgt ? needText(st, st.fdv) : eligible ? shareLabel(st.points, st.total) : DASH}</b></div>
+  <div><span>VAR market cap at TGE</span><b>${mcapRange(st.fdv, flt)}</b>${flt ? `<small>${pctRange(flt)} of supply trading</small>` : ""}</div>
 </section>`;
 
   const cells = (fdv: number) => {
@@ -1089,9 +1121,9 @@ function dropOut(st: DropState, errs: DropErrors): string {
     return `<td class="num">${fdvLabel(fdv)}</td><td class="num">${perPtText(p)}</td><td class="num strong">${mine(p * st.points)}</td>${tgt ? `<td class="num">${needText(st, fdv, true)}</td>` : ""}`;
   };
   const tgtTh = tgt ? `<th class="num">Points for ${money(st.target)}</th>` : "";
-  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><div class="table-wrap flat"><table class="calc-table">
-<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}</tr></thead>
-<tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}</tr>`).join("")}</tbody></table></div></section>`;
+  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><p class="note">Market cap at TGE counts only the VAR that can trade on day one: the ${sharePctLabel(st.share)} airdrop at least, up to half the supply if the whole ecosystem reserve were released; team and investor tokens stay locked for 12 months.</p><div class="table-wrap flat"><table class="calc-table">
+<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th class="num">Market cap at TGE</th></tr></thead>
+<tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}<td class="num muted">${mcapRange(f, flt)}</td></tr>`).join("")}</tbody></table></div></section>`;
 
   const PEAK = BENCHMARKS.find(isOutlier) ?? BENCHMARKS[0];
   const mcapCell = (x: (typeof BENCHMARKS)[number]) => {
@@ -1101,7 +1133,7 @@ function dropOut(st: DropState, errs: DropErrors): string {
   };
   const bench = `<section class="chart"><div class="chart-head"><h3>If VAR traded where HYPE and LIT did</h3></div>
 <p class="note">VAR's FDV set equal to each token's FDV on that day: price × 1B max supply, daily UTC close on the token's own spot market, scanned from launch through ${BENCH_SCANNED_THROUGH} (sources under Assumptions). The ${sharePctLabel(st.share)} VAR share is applied, not HYPE's ${BENCH_AIRDROP.HYPE * 100}% or LIT's ${BENCH_AIRDROP.LIT * 100}%. Launch days come first; lows are the lowest daily close after launch day. "Use" applies that FDV above, including values past the slider's $10B end.</p>
-<p class="note">Market cap counts only the tokens trading that day, the figure most price lists show. At its peak HYPE had ${fdvLabel(PEAK.fdv)} FDV but about ${fdvLabel(benchMcap(PEAK) ?? 0)} market cap: roughly three quarters of its supply was not trading yet. Rows tagged <span class="tag outlier">outlier</span> sit above the slider's $10B end, a valuation only a few tokens have reached; read them as a ceiling, not a typical launch. The drop still uses FDV, because VAR's share is a share of the whole supply.</p>
+<p class="note">Market cap counts only the tokens trading that day, the figure most price lists show. At its peak HYPE had ${fdvLabel(PEAK.fdv)} FDV but about ${fdvLabel(benchMcap(PEAK) ?? 0)} market cap: roughly three quarters of its supply was not trading yet. Rows tagged <span class="tag outlier">outlier</span> sit above the slider's $10B end, a valuation only a few tokens have reached; read them as a ceiling, not a typical launch. The drop still uses FDV, because VAR's share is a share of the whole supply. VAR would open with ${flt ? pctRange(flt) : "part"} of its supply trading, close to LIT's 25% and HYPE's ~22%, so these FDVs compare fairly.</p>
 <div class="table-wrap flat"><table class="calc-table">
 <thead><tr><th>Token</th><th>Moment</th><th>Date</th><th class="num">Price</th><th class="num">Market cap</th><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th></th></tr></thead>
 <tbody>${BENCHMARKS.map(
@@ -1149,6 +1181,11 @@ function bindDrop() {
   const out = document.getElementById("drop-out");
   const slider = document.getElementById("drop-slider") as HTMLInputElement | null;
   if (!out || !slider) return;
+  const regEl = document.getElementById("reg-left");
+  const tick = window.setInterval(() => {
+    if (!regEl || !document.body.contains(regEl)) return window.clearInterval(tick); // the reader has left the page
+    regEl.innerHTML = regLeft();
+  }, 60_000);
   let st = readDrop(location.hash.split("?")[1] ?? "");
   // One link for the address bar, Copy link and Share on X.
   const link = () => `${location.origin}/#/var?${writeDrop(st)}`;
