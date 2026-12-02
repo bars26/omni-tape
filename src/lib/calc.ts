@@ -164,7 +164,7 @@ export function laterCloses(from: number, to: number): number {
 }
 
 export interface SwapHold {
-  status: "in-hold" | "after-hold" | "unpublished";
+  status: "in-hold" | "no-rate" | "after-hold" | "unpublished"; // no-rate: the payment is in the hold but this side's rate is missing
   nextAt: number | null; // time of the published payment
   known: number | null; // $ of the published payment inside the hold (0 when none falls inside); null when unknown
   later: number; // further trading-day payments inside the hold whose rates are not published yet
@@ -181,5 +181,6 @@ export function swapHold(size: number, side: Side, start: number, hours: number,
     return { status: "unpublished", nextAt: nextAt ?? null, known: null, later: 0 };
   }
   if (nextAt > end) return { status: "after-hold", nextAt, known: 0, later: 0 };
-  return { status: "in-hold", nextAt, known: swapPaymentUsd(size, side, next), later: laterCloses(nextAt, end) };
+  const known = swapPaymentUsd(size, side, next);
+  return { status: known === null ? "no-rate" : "in-hold", nextAt, known, later: laterCloses(nextAt, end) };
 }

@@ -1,5 +1,13 @@
 export const DASH = "—";
 
+/** "$1.40", "$22,523", "−$0.84"; `signed` adds "+" to positive amounts. */
+export function money(x: number | null | undefined, signed = false): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return DASH;
+  const a = Math.abs(x);
+  const s = a >= 1000 ? a.toLocaleString("en-US", { maximumFractionDigits: 0 }) : a.toFixed(2);
+  return `${x < 0 ? "−" : signed && x > 0 ? "+" : ""}$${s}`;
+}
+
 export function usd(x: number | null | undefined): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return DASH;
   const a = Math.abs(x);

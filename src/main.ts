@@ -1,13 +1,14 @@
 import "./style.css";
 import { renderChart, type Series } from "./chart.ts";
-import { ago, apr, bps, chg, esc, pct, price, pts, usd, when, DASH } from "./format.ts";
+import { ago, apr, bps, chg, esc, money, pct, price, pts, usd, when, DASH } from "./format.ts";
+import { payRate, payTime, payWords, RATE_MISSING, swapFundLine, untilText } from "./lib/swapview.ts";
 import { marketFile, parseCsv, type HistRow } from "./lib/history.ts";
 import { bookCost, midOf, parseHlBook, parseLighterBook, TAKER_FEE, type Level } from "./lib/cost.ts";
 import { normalizeSymbol } from "./lib/venues.ts";
 import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
 import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
 import { byHour, fillUsd, legEstimate, omniCostAt, pairEstimate, swapHold, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
-import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
+import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type SwapRates, type Venue } from "./lib/types.ts";
 
@@ -203,6 +204,9 @@ function filtered(st: ListState, keep: (m: MarketRow) => boolean = () => true): 
     });
 }
 
+/** Same breakpoint as the stylesheet's phone layout. */
+const PHONE = matchMedia("(max-width: 760px)");
+
 // ---------- shell ----------
 
 function shell(active: string, body: string): string {
@@ -284,29 +288,6 @@ function omniFundCell(m: MarketRow): string {
   return fcell(m.fNext, `Swap, next payment: long ${n.al !== null && n.al > 0 ? "pays" : "receives"} ${apr(n.al === null ? null : Math.abs(n.al))}/yr, short ${n.as !== null && n.as < 0 ? "pays" : "receives"} ${apr(n.as === null ? null : Math.abs(n.as))}/yr`);
 }
 
-/** "Fri 4 Dec, 22:00 UTC" */
-function payTime(t: number): string {
-  const d = new Date(t * 1000);
-  return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}, ${d.toISOString().slice(11, 16)} UTC`;
-}
-function untilText(t: number, now = Date.now() / 1000): string {
-  const s = t - now;
-  if (s <= 0) return "due now";
-  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))} min`;
-  if (s < 172800) return `in ${Math.round(s / 3600)} h`;
-  return `in ${Math.round(s / 86400)} days`;
-}
-/** One payment's own rate as a percentage with enough digits for tiny rates. */
-function payRate(x: number | null): string {
-  if (x === null || !Number.isFinite(x)) return DASH;
-  return `${(Math.abs(x) * 100).toPrecision(3)}%`;
-}
-/** "pays $1.40" / "receives $0.84" / "pays nothing" for one payment on `size`. */
-function payWords(usdAmt: number | null): string {
-  if (usdAmt === null) return DASH;
-  if (usdAmt === 0) return "pays nothing";
-  return usdAmt > 0 ? `pays <b>${money(usdAmt)}</b>` : `receives <b class="pos">${money(-usdAmt)}</b>`;
-}
 
 const SWAP_EXAMPLE = 10_000;
 /** Market page: the published swap payment, long and short, in dollars on $10K. */
@@ -316,7 +297,7 @@ function swapFundingBox(m: MarketRow): string {
   const row = (label: string, side: Side, r: SwapRates) => `<tr><td>${label}</td><td class="num">${payRate(side === "long" ? r.l : r.s)}</td><td class="num">${payWords(swapPaymentUsd(SWAP_EXAMPLE, side, r))}</td><td class="num muted">${apr(side === "long" ? r.al : r.as)}</td></tr>`;
   const table = (r: SwapRates) => `<div class="table-wrap flat"><table class="calc-table"><thead><tr><th>Side</th><th class="num">Rate for this payment</th><th class="num">On a $${SWAP_EXAMPLE.toLocaleString("en-US")} position</th><th class="num">Annualized</th></tr></thead><tbody>${row("Long", "long", r)}${row("Short", "short", r)}</tbody></table></div>`;
   const when_ = n && m.fAt ? `<p class="swap-when"><b>${payTime(m.fAt)}</b> · ${untilText(m.fAt)} · at the market's daily close (about 17:00 New York)</p>` : "";
-  const lastLine = last ? ` Last payment: long ${last.l !== null && last.l < 0 ? "received" : "paid"} ${payRate(last.l)}, short ${last.s !== null && last.s < 0 ? "paid" : "received"} ${payRate(last.s)}.` : "";
+  const lastLine = last ? ` Last payment's rates: long ${payRate(last.l)}, short ${payRate(last.s)}.` : "";
   return `<section class="chart swap-fund" id="swap-fund"><div class="chart-head"><h3>Next funding payment</h3></div>
 ${n ? when_ + table(n) : `<p>Omni has not published the next payment's rates yet; it does so after each payment.</p>${last ? table(last).replace("Rate for this payment", "Rate, last payment") : ""}`}
 <p class="note">Swaps pay funding once per trading day, Monday to Friday, to positions open at the daily close; long and short rates are set separately. A payment that covers a weekend or holiday already includes those days (about 3×), so it is not multiplied again. A positive long rate means longs pay; a positive short rate means shorts receive.${lastLine} Source: <a href="https://docs.variational.io/omni/trading/swaps" target="_blank" rel="noopener">Omni swaps docs</a>.</p></section>`;
@@ -810,12 +791,6 @@ function writeCalc(st: CalcState) {
   history.replaceState(null, "", `#/calc?${q}`);
 }
 
-function money(x: number | null | undefined, signed = false): string {
-  if (x === null || x === undefined || !Number.isFinite(x)) return DASH;
-  const a = Math.abs(x);
-  const s = a >= 1000 ? a.toLocaleString("en-US", { maximumFractionDigits: 0 }) : a.toFixed(2);
-  return `${x < 0 ? "−" : signed && x > 0 ? "+" : ""}$${s}`;
-}
 function moneyCell(x: number | null | undefined, cls = ""): string {
   return `<td class="num ${cls} ${x !== null && x !== undefined && x < 0 ? "pos" : ""}">${money(x)}</td>`;
 }
@@ -967,21 +942,12 @@ function swapCalc(m: MarketRow, st: CalcState, hours: number, oneWay: number | n
   const h = swapHold(st.size, st.side, now, hours, m.sw?.next ?? null, m.fAt);
   const entry = oneWay === null ? null : fillUsd(st.size, oneWay);
   const total = entry === null || h.known === null ? null : 2 * entry + h.known;
-  const rate = h.status === "in-hold" ? payRate(st.side === "long" ? m.sw!.next!.l : m.sw!.next!.s) : "";
-  const youDo = (x: number) => (x === 0 ? "you pay nothing" : x > 0 ? `you pay <b>${money(x)}</b>` : `you receive <b class="pos">${money(-x)}</b>`);
-  const fundLine =
-    h.status === "in-hold"
-      ? `Your hold includes the payment on <b>${payTime(h.nextAt!)}</b> (${untilText(h.nextAt!)}): at the published ${st.side} rate of ${rate}, ${youDo(h.known!)}.${
-          h.later > 0
-            ? ` It also runs through about ${h.later} more daily close${h.later === 1 ? "" : "s"}; Omni has not published ${h.later === 1 ? "that rate" : "those rates"} yet, so ${h.later === 1 ? "it is" : "they are"} left out and the total covers only the known part.`
-            : ""
-        }`
-      : h.status === "after-hold"
-        ? `No funding payment falls inside your hold: the next one is on ${payTime(h.nextAt!)}, after you close, so funding is $0.`
-        : `Omni has not published the next payment's rates yet (it does so after each payment), so funding is not included.`;
+  const n = m.sw?.next ?? null;
+  const fundLine = swapFundLine(h, st.side, n ? (st.side === "long" ? n.l : n.s) : null, now);
+  const fundCell = h.status === "no-rate" ? `<td class="num muted">${RATE_MISSING}</td>` : moneyCell(h.known);
   return `<div class="table-wrap"><table class="calc-table">
 <thead><tr><th>Venue</th><th class="num">Open</th><th class="num">Close</th><th class="num">Funding (published)</th><th class="num">Total known</th></tr></thead>
-<tbody><tr class="best"><td><b>Omni</b> <span class="muted">swap, ${st.side}</span><div class="nm">${esc(costNote)}</div></td>${moneyCell(entry)}${moneyCell(entry)}${moneyCell(h.known)}${moneyCell(total, "strong")}</tr></tbody></table></div>
+<tbody><tr class="best"><td><b>Omni</b> <span class="muted">swap, ${st.side}</span><div class="nm">${esc(costNote)}</div></td>${moneyCell(entry)}${moneyCell(entry)}${fundCell}${moneyCell(total, "strong")}</tr></tbody></table></div>
 <p class="swap-calc-line">${fundLine}</p>
 <p class="note">Swaps pay funding once per trading day at the daily close (about 17:00 New York), with separate long and short rates; only the next payment is published. A payment that covers a weekend or holiday already includes those days, so nothing is multiplied again. Holding through a payment means being open at that close. Swaps trade only on Omni, so Hyperliquid and Lighter are not compared. Omni's open/close cost comes from its indicative quotes; its firm quote on submit can differ.</p>`;
 }
@@ -1199,7 +1165,7 @@ ${regBox()}
 <section class="drop-share"><button type="button" class="go" id="drop-copy">Copy link to my scenario</button><a class="go" id="drop-x" target="_blank" rel="noopener">Share on X</a><span class="muted" id="drop-copied" aria-live="polite"></span></section>
 <section class="chart"><div class="chart-head"><h3>Assumptions</h3></div><ul class="note drop-notes">
 <li><b>Airdrop share 32% (official):</b> the genesis distribution in <a href="${VAR_ANNOUNCEMENT}" target="_blank" rel="noopener">Variational's 24 September 2026 VAR announcement</a> and the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">$VAR token page</a>, proportional to points and fully unlocked at TGE. The airdrop terms let Variational add lock-ups later. Total supply is not public, so the math uses FDV directly.</li>
-<li><b>Supply at TGE (official split):</b> the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">token page</a> gives 32% genesis airdrop, 18% ecosystem reserve (released at the Foundation's discretion) and 50% team and investors (locked 12 months after TGE, then unlocking over at least three years). Market cap at TGE therefore uses 32% to 50% of the FDV; the page also says treasury revenue will buy back and burn VAR.</li>
+<li><b>Supply at TGE (official split):</b> the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">token page</a> gives 32% genesis airdrop, 18% ecosystem reserve (released at the Foundation's discretion) and 50% team and investors (locked 12 months after TGE, then unlocking over at least three years). The airdrop share you enter drives the per-point value and your estimate. The day-one market cap is shown only with the official 32% airdrop, as a conditional example: 32% of supply trading (the airdrop alone) to 50% (the airdrop plus the whole 18% reserve). With any other share the day-one circulating supply is left unspecified. The token page also says treasury revenue will buy back and burn VAR.</li>
 <li><b>Weekly points (official):</b> the same announcement says 150,000 points are distributed each week until TGE, which is set for Q4 2026. The <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a> add that drops land every Friday at 00:00 UTC and end no later than the end of Q4 2026.</li>
 <li><b>Estimated total ${pointsLabel(DEFAULT_TOTAL_POINTS)} (our estimate, not official):</b> starts from "at least 10.2 million points" after the 13 November 2026 distribution, as counted by <a href="https://beincrypto.com/variational-airdrop-point-worth-after-raise/" target="_blank" rel="noopener">BeInCrypto (19 Nov 2026)</a> from the 3M retroactive points plus 150K each Friday. Adding the official 150K for the six Fridays left in 2026 (20 Nov – 25 Dec) gives ~11.1M. An earlier TGE means fewer points and more per point. The separate <a href="https://docs.variational.io/omni/trader-rewards" target="_blank" rel="noopener">trader rewards campaign</a> (from 12 August 2026, capped at 150,000 campaign points) is not counted here; if its points come on top of the weekly drops, the real total is higher. Change it if you have a better number.</li>
 <li><b>Minimum balance and registration (official):</b> the announcement says an account needs at least ${MIN_POINTS} point to sign the VAR terms and claim the genesis airdrop; below that the page shows no personal estimate. The estimate assumes your wallet registers by the deadline above; points are not an entitlement, and Variational may adjust them or the allocation.</li>
@@ -1224,7 +1190,11 @@ function dropOut(st: DropState, errs: DropErrors): string {
   <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b><small>estimate</small></div>
   <div><span>Your drop · ${pointsLabel(st.points)} ${pointWord(st.points)}</span>${eligible ? `<b>${money(per * st.points)}</b><small>estimate, if split by points</small>` : `<b class="neg">Not eligible</b><small>Variational's minimum to claim is ${MIN_POINTS} point</small>`}</div>
   <div><span>${tgt ? `Points for ${money(st.target)}` : "Your share of the drop"}</span><b>${tgt ? needText(st, st.fdv) : eligible ? shareLabel(st.points, st.total) : DASH}</b><small>of ${totalLabel(st.total)} points</small></div>
-  <div><span>Day-one market cap · example</span><b>${mcapRange(st.fdv, flt)}</b>${flt ? `<small>if ${pctRange(flt)} of supply trades on day one</small>` : ""}</div>
+  ${
+    flt
+      ? `<div><span>Day-one market cap · example</span><b>${mcapRange(st.fdv, flt)}</b><small>if ${pctRange(flt)} of supply trades on day one</small></div>`
+      : `<div><span>Day-one market cap</span><b class="muted">${DASH}</b><small>${FLOAT_UNSPECIFIED} (custom ${sharePctLabel(st.share)} airdrop).</small></div>`
+  }
 </div></section>`;
 
   const cells = (fdv: number) => {
@@ -1232,9 +1202,13 @@ function dropOut(st: DropState, errs: DropErrors): string {
     return `<td class="num">${fdvLabel(fdv)}</td><td class="num">${perPtText(p)}</td><td class="num strong">${mine(p * st.points)}</td>${tgt ? `<td class="num">${needText(st, fdv, true)}</td>` : ""}`;
   };
   const tgtTh = tgt ? `<th class="num">Points for ${money(st.target)}</th>` : "";
-  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><p class="note">Every row assumes the ${sharePctLabel(st.share)} airdrop is split in proportion to points among ${totalLabel(st.total)} total points. The day-one market cap is an example, not a known number: the ${sharePctLabel(st.share)} is the airdrop's share of supply (unlocked at TGE), but how much of it actually trades on day one is not known. The range runs from all of the airdrop trading to half the supply (if the 18% ecosystem reserve were released too); team and investor tokens (50%) stay locked for 12 months.</p><div class="table-wrap flat"><table class="calc-table">
-<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th class="num">Day-one market cap (example)</th></tr></thead>
-<tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}<td class="num muted">${mcapRange(f, flt)}</td></tr>`).join("")}</tbody></table></div></section>`;
+  const scen = `<section class="chart"><div class="chart-head"><h3>FDV scenarios</h3></div><p class="note">Every row assumes the ${sharePctLabel(st.share)} airdrop is split in proportion to points among ${totalLabel(st.total)} total points. ${
+   flt
+     ? `The day-one market cap is a conditional example, not a known number. The official split is 32% genesis airdrop (unlocked at TGE), 18% ecosystem reserve (released at the Foundation's discretion) and 50% team and investors (locked for 12 months). The range runs from only the airdrop trading (32%) to the airdrop plus the whole reserve (32% + 18% = 50%).`
+     : `${FLOAT_UNSPECIFIED}: a custom airdrop share changes the dollar estimate only, and the page does not guess how much VAR would trade on day one. With the official 32% airdrop the table shows an example day-one market cap.`
+ }</p><div class="table-wrap flat"><table class="calc-table">
+<thead><tr><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}${flt ? `<th class="num">Day-one market cap (example)</th>` : ""}</tr></thead>
+<tbody>${[...new Set([...SCENARIOS, st.fdv])].sort((a, b) => a - b).map((f) => `<tr class="${f === st.fdv ? "best" : ""}">${cells(f)}${flt ? `<td class="num muted">${mcapRange(f, flt)}</td>` : ""}</tr>`).join("")}</tbody></table></div></section>`;
 
   const PEAK = BENCHMARKS.find(isOutlier) ?? BENCHMARKS[0];
   const mcapCell = (x: (typeof BENCHMARKS)[number]) => {
@@ -1244,7 +1218,11 @@ function dropOut(st: DropState, errs: DropErrors): string {
   };
   const bench = `<section class="chart"><div class="chart-head"><h3>If VAR traded where HYPE and LIT did</h3></div>
 <p class="note">VAR's FDV set equal to each token's FDV on that day: price × 1B max supply, daily UTC close on the token's own spot market, scanned from launch through ${BENCH_SCANNED_THROUGH} (sources under Assumptions). The ${sharePctLabel(st.share)} VAR share is applied, not HYPE's ${BENCH_AIRDROP.HYPE * 100}% or LIT's ${BENCH_AIRDROP.LIT * 100}%. Launch days come first; lows are the lowest daily close after launch day. "Use" applies that FDV above, including values past the slider's $10B end.</p>
-<p class="note">Market cap counts only the tokens trading that day, the figure most price lists show. At its peak HYPE had ${fdvLabel(PEAK.fdv)} FDV but about ${fdvLabel(benchMcap(PEAK) ?? 0)} market cap: roughly three quarters of its supply was not trading yet. Rows tagged <span class="tag outlier">outlier</span> sit above the slider's $10B end, a valuation only a few tokens have reached; read them as a ceiling, not a typical launch. The drop still uses FDV, because VAR's share is a share of the whole supply. VAR would open with ${flt ? pctRange(flt) : "part"} of its supply trading, close to LIT's 25% and HYPE's ~22%, so these FDVs compare fairly.</p>
+<p class="note">Market cap counts only the tokens trading that day, the figure most price lists show. At its peak HYPE had ${fdvLabel(PEAK.fdv)} FDV but about ${fdvLabel(benchMcap(PEAK) ?? 0)} market cap: roughly three quarters of its supply was not trading yet. Rows tagged <span class="tag outlier">outlier</span> sit above the slider's $10B end, a valuation only a few tokens have reached; read them as a ceiling, not a typical launch. The drop still uses FDV, because VAR's share is a share of the whole supply. ${
+   flt
+     ? `Under the official split VAR would open with ${pctRange(flt)} of its supply trading in the example range, close to LIT's 25% and HYPE's ~22%, so these FDVs compare fairly.`
+     : `${FLOAT_UNSPECIFIED} (custom ${sharePctLabel(st.share)} airdrop), so compare FDVs only, not market caps.`
+ }</p>
 <div class="table-wrap flat"><table class="calc-table">
 <thead><tr><th>Token</th><th>Moment</th><th>Date</th><th class="num">Price</th><th class="num">Market cap</th><th class="num">FDV</th><th class="num">Per point</th><th class="num">Your drop</th>${tgtTh}<th></th></tr></thead>
 <tbody>${BENCHMARKS.map(
@@ -1434,7 +1412,7 @@ async function route() {
     if (which !== "about") bindList(which === "funding" ? gaps : which === "cost" ? costs : list, render);
     if (which === "markets") {
       const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
-      if (pw && matchMedia("(max-width: 760px)").matches) pw.open = false;
+      if (pw && PHONE.matches) pw.open = false;
       fillPlatform();
     }
   };
@@ -1464,6 +1442,12 @@ async function boot() {
     dataLoading = false;
   })();
   window.addEventListener("hashchange", route);
+  // The platform charts fold on phones; on wide screens their toggle is hidden, so
+  // widening the window must open them (and narrowing folds them again, toggle shown).
+  PHONE.addEventListener("change", (e) => {
+    const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
+    if (pw) pw.open = !e.matches;
+  });
   document.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-star]");
     if (!b) return;

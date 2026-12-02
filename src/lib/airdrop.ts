@@ -297,14 +297,20 @@ export function timeLeftLabel(t: number, now: number): string {
   return `${l.hours} h ${l.mins} min`;
 }
 
+/** The official VAR split (docs.variational.io/token/usdvar). */
+export const OFFICIAL_SPLIT = { genesis: 0.32, ecosystem: 0.18, team: 0.5 } as const;
+export const TEAM_LOCKED = OFFICIAL_SPLIT.team;
+
 /**
- * Share of supply trading at TGE, per docs.variational.io/token/usdvar: the
- * genesis airdrop is fully unlocked, team and investors (50%) are locked for
- * 12 months, and the 18% ecosystem reserve is spent at the Foundation's
- * discretion. So the float is at least the airdrop share and at most half.
+ * Day-one circulating supply, as a conditional example, only for the official
+ * split: the 32% genesis airdrop is fully unlocked (all of it trading is the low
+ * end), the 18% ecosystem reserve is released at the Foundation's discretion
+ * (all of it released too is the high end, 32 + 18 = 50%), and the 50% for team
+ * and investors is locked for 12 months. Any other airdrop share is the reader's
+ * own scenario with no circulating-supply assumption, so this returns null.
  */
-export const TEAM_LOCKED = 0.5;
 export function tgeFloat(share: number): { lo: number; hi: number } | null {
-  if (!(share > 0) || share > 1) return null;
-  return { lo: share, hi: Math.max(share, 1 - TEAM_LOCKED) };
+  if (!(Math.abs(share - OFFICIAL_SPLIT.genesis) < 1e-12)) return null;
+  return { lo: OFFICIAL_SPLIT.genesis, hi: OFFICIAL_SPLIT.genesis + OFFICIAL_SPLIT.ecosystem };
 }
+export const FLOAT_UNSPECIFIED = "Day-one circulating supply is unspecified in this scenario";

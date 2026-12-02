@@ -46,22 +46,56 @@ export function costExamples(d: Digest): CostExample[] {
 
 const short = (tk: string) => tk.replace(/-PERP$/, "");
 
-/** The "Copy summary for X" text for the digest on screen. */
+// ---------- X's weighted length (twitter-text v3 rules) ----------
+
+export const X_MAX = 280;
+const URL_LEN = 23; // every link counts as a t.co link
+// Code points in these ranges weigh 1; everything else (CJK, emoji, arrows…) weighs 2.
+const LIGHT: [number, number][] = [
+  [0, 4351],
+  [8192, 8205],
+  [8208, 8223],
+  [8242, 8247],
+];
+// Links this site writes (scheme optional), e.g. omni-tape.vercel.app/#/week/2026-W48.
+const URL_RE = /(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:app|com|io|xyz|org|net|fun)(?:\/\S*)?/gi;
+
+/** Length as X counts it: links 23, most Latin text 1 per character, other characters 2. Checked against twitter-text in tests. */
+export function xLength(text: string): number {
+  let n = 0;
+  const rest = text.normalize("NFC").replace(URL_RE, () => {
+    n += URL_LEN;
+    return "";
+  });
+  for (const ch of rest) {
+    const c = ch.codePointAt(0)!;
+    n += LIGHT.some(([a, b]) => c >= a && c <= b) ? 1 : 2;
+  }
+  return n;
+}
+
+/**
+ * The "Copy summary for X" text for the digest on screen. The week and its own
+ * archive link always stay; when the text is over 280, lines go in this order:
+ * new listings, the OI jump, the funding gaps, the cost comparison.
+ */
 export function digestText(d: Digest): string {
   const p = d.platform;
   const tvl = p.then?.tvl && p.now.tvl ? ` TVL ${usd(p.now.tvl)} (${chg(p.now.tvl / p.then.tvl - 1, 1)})` : "";
-  const parts = [`Omni, week ${d.week}:${tvl}`];
-  if (d.newListings.length) parts.push(`New: ${d.newListings.slice(0, 5).map((x) => short(x.tk)).join(", ")}${d.newListings.length > 5 ? ` +${d.newListings.length - 5}` : ""}`);
+  const head = `Omni, week ${d.week}:${tvl}`;
+  const link = weekLink(d.week);
+  // [text, drop order: lower goes first]
+  const lines: [string, number][] = [];
+  if (d.newListings.length) lines.push([`New: ${d.newListings.slice(0, 5).map((x) => short(x.tk)).join(", ")}${d.newListings.length > 5 ? ` +${d.newListings.length - 5}` : ""}`, 0]);
   const g = d.steadyGaps.slice(0, 3).map((x) => `${short(x.tk)} ${x.detail!.above! >= x.detail!.below! ? "↑" : "↓"}${Math.round(x.value * 100)}%`);
-  if (g.length) parts.push(`Steadiest funding gaps vs other venues: ${g.join(", ")}`);
+  if (g.length) lines.push([`Steadiest funding gaps: ${g.join(", ")}`, 2]);
   const up = d.oiUp[0];
-  if (up) parts.push(`Biggest OI jump: ${short(up.tk)} ${chg(up.value, 0)}`);
+  if (up) lines.push([`Biggest OI jump: ${short(up.tk)} ${chg(up.value, 0)}`, 1]);
   const ex = costExamples(d);
-  if (ex.length) {
-    parts.push(
-      `$100K market order, weekly median (Omni quote vs Hyperliquid book + fee): ${ex.map((e) => `${short(e.tk)} ${costUsd(e.omni)} vs ${costUsd(e.hl)}`).join("; ")}`,
-    );
-  }
-  parts.push(weekLink(d.week));
-  return parts.join("\n");
+  if (ex.length) lines.push([`$100K order, Omni quote vs HL book+fee: ${ex.map((e) => `${short(e.tk)} ${costUsd(e.omni)} vs ${costUsd(e.hl)}`).join(", ")}`, 3]);
+
+  const build = (keep: [string, number][]) => [head, ...keep.map(([t]) => t), link].join("\n");
+  let keep = lines;
+  for (let drop = 0; xLength(build(keep)) > X_MAX && drop <= 3; drop++) keep = keep.filter(([, pr]) => pr !== drop);
+  return build(keep);
 }

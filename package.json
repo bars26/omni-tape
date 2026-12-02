@@ -4,7 +4,9 @@
   "description": "A public history of Variational Omni markets: funding, open interest and volume, with funding on other venues side by side.",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -16,6 +18,8 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "@types/twitter-text": "^3.1.10",
+    "twitter-text": "^3.1.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.5",
     "vitest": "^5.0.5"

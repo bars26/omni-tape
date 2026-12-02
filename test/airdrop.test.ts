@@ -280,10 +280,24 @@ describe("registration and supply at TGE", () => {
     expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE - 90 * 60_000)).toBe("1 h 30 min");
     expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE)).toBe("closed");
   });
-  it("puts the TGE float between the airdrop share and half the supply", () => {
+  it("gives a day-one float example only for the official 32% split (32% to 32% + 18%)", () => {
     expect(tgeFloat(0.32)).toEqual({ lo: 0.32, hi: 0.5 });
-    expect(tgeFloat(0.6)).toEqual({ lo: 0.6, hi: 0.6 });
+    expect(tgeFloat(readDrop("share=32").share)).toEqual({ lo: 0.32, hi: 0.5 });
+    expect(tgeFloat(0.25)).toBeNull(); // not 25-50%: the reserve alone would make it 43%
+    expect(tgeFloat(0.6)).toBeNull(); // not 60% trading next to 50% locked
     expect(tgeFloat(NaN)).toBeNull();
     expect(tgeFloat(0)).toBeNull();
+  });
+  it("uses a custom share for the estimate itself, and links keep it", () => {
+    for (const [share, want] of [
+      [25, 22_523],
+      [60, 54_054],
+    ] as const) {
+      const st = readDrop(`pts=1000&total=11100000&fdv=1000000000&share=${share}`);
+      expect(Math.round(perPoint(st.fdv, st.total, st.share) * st.points)).toBe(want);
+      const again = readDrop(writeDrop(st));
+      expect(again.share).toBe(share / 100);
+      expect(Math.round(perPoint(again.fdv, again.total, again.share) * again.points)).toBe(want);
+    }
   });
 });
