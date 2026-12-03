@@ -267,3 +267,47 @@ form.calc .go { font: inherit; font-weight: 600; color: #fff; background: var(--
 .drop-result .drop-kpis { margin-top: 6px; }
 .drop-assume { margin: 0; font-size: 13px; color: var(--muted); }
 .drop-assume b { color: var(--ink); }
+
+/* compare perp & swap */
+form.calc .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+form.calc .chips button { font: inherit; font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+form.calc .chips button.on { color: var(--ink); border-color: var(--omni); }
+.cmp-table { table-layout: fixed; width: 100%; }
+.cmp-table th:first-child, .cmp-table td:first-child { width: 26%; }
+.cmp-table td, .cmp-table th { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.cmp-table th small, .cmp-table td small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+.cmp-table td.num, .cmp-table th.num { text-align: right; }
+.cmp-verdict { margin: 10px 0; padding-left: 18px; }
+.cmp-verdict li { margin: 4px 0; }
+@media (max-width: 560px) {
+  .cmp-table { font-size: 13px; }
+  .cmp-table th:first-child, .cmp-table td:first-child { width: 30%; }
+  .cmp-table td, .cmp-table th { padding: 7px 6px; }
+}
+
+/* markets: asset class filters */
+.clsbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
+.clsbar button { font: inherit; font-size: 13px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.clsbar button.on { border-color: var(--omni); background: color-mix(in srgb, var(--omni) 12%, var(--panel)); }
+.clsbar.sub button { font-size: 12px; padding: 4px 10px; }
+.clsbar .fresh-btn { margin-left: auto; }
+.small { font-size: 12px; }
+.kpis.tradfi-kpis { margin: 8px 0; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+@media (max-width: 560px) { .clsbar .fresh-btn { margin-left: 0; } }
+
+/* VAR: what the result used */
+.drop-used { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+.drop-used b { color: var(--ink); }
+.drop-formula { font-size: 13px; margin: 6px 0 12px; line-height: 1.5; }
+.drop-formula code { font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
+.total-meaning { margin: -6px 0 12px; }
+.total-meaning summary { cursor: pointer; color: var(--muted); }
+.pm-line { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
+.pm-line .use { margin-left: 4px; }
+
+/* data & sources */
+.prose.wide { max-width: 980px; }
+.src-table td { vertical-align: top; white-space: normal; font-size: 13px; }
+.src-table td:first-child { width: 20%; }
+.cmp-table tr.cmp-rehead { display: none; }
+@media (max-width: 560px) { .cmp-table tr.cmp-rehead { display: table-row; } .cmp-table tr.cmp-rehead td { font-size: 11px; font-weight: 600; color: var(--muted); padding-top: 4px; padding-bottom: 4px; } }

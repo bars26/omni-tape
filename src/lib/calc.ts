@@ -5,6 +5,7 @@
 // a positive funding rate means longs pay shorts.
 
 import type { SwapRates } from "./types.ts";
+import { nyParts, nyToUnix } from "./nytime.ts";
 
 export type Side = "long" | "short";
 
@@ -14,11 +15,41 @@ export const HOURS_PER_YEAR = 24 * 365;
  * Omni quotes only $1K and $100K. Between them, interpolate the one-way cost
  * linearly in size; below $1K use the $1K quote; above $100K there is no quote.
  */
-export function omniCostAt(size: number, c1k: number | null, c100k: number | null): number | null {
-  if (!(size > 0)) return null;
-  if (size <= 1_000) return c1k;
-  if (size > 100_000 || c1k === null || c100k === null) return null;
-  return c1k + ((c100k - c1k) * (size - 1_000)) / 99_000;
+export function omniCostAt(size: number, c1k: number | null, c100k: number | null, c1m: number | null = null): number | null {
+  return omniCostQuote(size, c1k, c100k, c1m).bps;
+}
+
+export type QuoteBasis = "quoted" | "below" | "between" | "above" | "missing";
+export interface CostQuote {
+  bps: number | null;
+  basis: QuoteBasis; // quoted: a size Omni quotes; below: under $1K, the $1K quote is used; between: interpolated
+  lo: number | null; // the quoted sizes used
+  hi: number | null;
+}
+
+/**
+ * One-way cost at `size` from Omni's quoted sizes ($1K, $100K and, on major markets,
+ * $1M): exact at a quoted size, linear between two, the $1K quote below $1K, and
+ * nothing above the largest quote (no extrapolation).
+ */
+export function omniCostQuote(size: number, c1k: number | null, c100k: number | null, c1m: number | null = null): CostQuote {
+  const none = (basis: QuoteBasis): CostQuote => ({ bps: null, basis, lo: null, hi: null });
+  if (!(size > 0)) return none("missing");
+  const tiers: [number, number | null][] = [
+    [1_000, c1k],
+    [100_000, c100k],
+    [1_000_000, c1m],
+  ];
+  if (size <= 1_000) return c1k === null ? none("missing") : { bps: c1k, basis: size === 1_000 ? "quoted" : "below", lo: 1_000, hi: 1_000 };
+  for (let i = 1; i < tiers.length; i++) {
+    const [lo, a] = tiers[i - 1];
+    const [hi, b] = tiers[i];
+    if (size > hi) continue;
+    if (size === hi) return b === null ? none(i === 2 ? "above" : "missing") : { bps: b, basis: "quoted", lo: hi, hi };
+    if (a === null || b === null) return none(i === 2 && b === null ? "above" : "missing");
+    return { bps: a + ((b - a) * (size - lo)) / (hi - lo), basis: "between", lo, hi };
+  }
+  return none("above");
 }
 
 /** Dollars for one fill of `size` at a one-way cost in bps. */
@@ -148,17 +179,19 @@ export function swapPaymentUsd(size: number, side: Side, r: SwapRates | null): n
   return usd === 0 ? 0 : usd; // no -0
 }
 
-/** Calendar day (Mon=1 … Sun=0) of a 17:00 ET close; 5 h back from UTC lands on the same New York date. */
-function nyWeekday(t: number): number {
-  return new Date((t - 5 * 3600) * 1000).getUTCDay();
-}
-
-/** Trading-day closes after `from` up to and including `to`, one day apart, weekends skipped (holidays are not known). */
+/**
+ * Trading-day closes after `from` up to and including `to`. Each later close sits at
+ * the same New York wall-clock time as `from` (DST-aware, via Intl); weekends are
+ * skipped, holidays are not known.
+ */
 export function laterCloses(from: number, to: number): number {
+  const p = nyParts(from);
   let n = 0;
-  for (let t = from + 86400; t <= to; t += 86400) {
-    const d = nyWeekday(t);
-    if (d !== 0 && d !== 6) n++;
+  for (let k = 1; k <= 400; k++) {
+    const t = nyToUnix(p.y, p.m, p.d + k, p.h, p.min);
+    if (t > to) break;
+    const wd = nyParts(t).wd;
+    if (wd !== 0 && wd !== 6) n++;
   }
   return n;
 }

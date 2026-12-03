@@ -8,13 +8,17 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { OMNI_STATS_URL } from "../src/lib/omni.ts";
-import { DYDX_URL, HL_URL, hlCoinNames, LIGHTER_URL, normalizeSymbol, parseDydx, parseHyperliquid, parseLighterAggregate, type FundingMap } from "../src/lib/venues.ts";
+import { DYDX_URL, dydxVolume, HL_URL, hlCoinNames, hlVolume, LIGHTER_DETAILS_URL, LIGHTER_URL, lighterVolume, normalizeSymbol, parseDydx, parseHyperliquid, parseLighterAggregate, type FundingMap, type VenueVolumes } from "../src/lib/venues.ts";
 import { bookCost, midOf, parseHlBook, TAKER_FEE } from "../src/lib/cost.ts";
 import { buildSnapshot } from "../src/lib/snapshot.ts";
 import { appendAndCompact, MARKET_COLS, marketFile, marketToCsvRow, parseCsv, persistence, PLATFORM_COLS, platformToCsvRow } from "../src/lib/history.ts";
 import type { Snapshot, Venue } from "../src/lib/types.ts";
 import { buildDigest, change, DAY, newListings, updateListings, type Listings } from "../src/lib/summary.ts";
 import type { HistRow } from "../src/lib/history.ts";
+import { updateClasses, type ClassCache } from "../src/lib/classify.ts";
+import { parseFdvEvent, parseLaunchEvent, PM_API, PM_FDV_SLUG, PM_LAUNCH_SLUG, type Polymarket } from "../src/lib/polymarket.ts";
+
+const COINGECKO_LIST = "https://api.coingecko.com/api/v3/coins/list"; // public, no key
 
 const UA = { "user-agent": "omni-tape/0.1 (+https://github.com/bars26/omni-tape)" };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -105,14 +109,15 @@ async function main() {
   if (!dir) throw new Error("usage: node scripts/collect.ts <dataDir>");
   const t = Math.floor(Date.now() / 1000);
 
-  const [omniRaw, hlRaw, dydx, agg] = await Promise.all([
+  const [omniRaw, hlRaw, dydxRaw, agg] = await Promise.all([
     fetchJson(OMNI_STATS_URL, {}, 8),
     venue(hlPost({ type: "metaAndAssetCtxs" })),
-    venue(fetchJson(DYDX_URL).then(parseDydx)),
+    venue(fetchJson(DYDX_URL)),
     venue(fetchJson(LIGHTER_URL).then(parseLighterAggregate)),
   ]);
 
   const hl = hlRaw instanceof Error ? hlRaw : await venue(Promise.resolve().then(() => parseHyperliquid(hlRaw)));
+  const dydx = dydxRaw instanceof Error ? dydxRaw : await venue(Promise.resolve().then(() => parseDydx(dydxRaw)));
   const venues: Partial<Record<Venue, FundingMap | Error>> = { hl, dydx };
   for (const v of ["binance", "bybit", "lighter"] as const) {
     venues[v] = agg instanceof Error ? agg : (agg[v] ?? new Error(`no ${v} rows in Lighter aggregate`));
@@ -160,11 +165,50 @@ async function main() {
     if (m) m.listed = n.first;
   }
 
+  // Asset classes: Omni publishes none, so the rules in classify.ts set them once per market.
+  const cPath = join(dir, "classes.json");
+  const classes = await updateClasses(
+    JSON.parse((await readText(cPath)) || "null") as ClassCache | null,
+    snap.markets.map((m) => ({ tk: m.tk, base: m.base, type: m.type, name: m.name, venues: Object.keys(m.v).length })),
+    t,
+    async () => new Set(((await fetchJson(COINGECKO_LIST, {}, 2)) as { name?: unknown }[]).map((c) => String(c?.name ?? "").toLowerCase())),
+  );
+  for (const m of snap.markets) [m.cls, m.cs] = classes.m[m.tk] ?? ["unclassified", "none"];
+  await write(cPath, JSON.stringify(classes));
+
+  // 24 h perp volume on Omni and the on-chain venues, for the weekly market-share line.
+  // Lighter's market list is ~0.4 MB, so it is read at most once an hour.
+  const vPath = join(dir, "volumes.json");
+  let volumes = JSON.parse((await readText(vPath)) || "null") as VenueVolumes | null;
+  if (!volumes || t - volumes.t >= 3600) {
+    const lt = await venue(fetchJson(LIGHTER_DETAILS_URL, {}, 2));
+    volumes = {
+      t,
+      vol: {
+        omni: snap.platform.vol24,
+        hl: hlRaw instanceof Error ? null : hlVolume(hlRaw),
+        lighter: lt instanceof Error ? null : lighterVolume(lt),
+        dydx: dydxRaw instanceof Error ? null : dydxVolume(dydxRaw),
+      },
+    };
+    await write(vPath, JSON.stringify(volumes));
+  }
+
+  // Polymarket's VAR markets for the VAR page; a failed read keeps the last good file.
+  const [pmFdv, pmLaunch] = await Promise.all([venue(fetchJson(PM_API(PM_FDV_SLUG), {}, 2)), venue(fetchJson(PM_API(PM_LAUNCH_SLUG), {}, 2))]);
+  const first = (x: unknown) => (Array.isArray(x) ? x[0] : null);
+  const pm: Polymarket = {
+    t,
+    fdv: pmFdv instanceof Error ? null : parseFdvEvent(first(pmFdv)),
+    launch: pmLaunch instanceof Error ? null : parseLaunchEvent(first(pmLaunch)),
+  };
+  if (pm.fdv || pm.launch) await write(join(dir, "polymarket.json"), JSON.stringify(pm));
+
   // Written after the history so each market carries its 24 h summaries.
   await write(join(dir, "latest.json"), JSON.stringify(snap));
 
   // Rolling 7-day digest; the file for each ISO week ends up holding that week's last run.
-  const digest = buildDigest({ now: t, markets: snap.markets, history: (tk) => histories.get(tk) ?? [], platformRows: parseCsv(platformCsv), listings });
+  const digest = buildDigest({ now: t, markets: snap.markets, history: (tk) => histories.get(tk) ?? [], platformRows: parseCsv(platformCsv), listings, volumes });
   const digestJson = JSON.stringify(digest);
   await write(join(dir, "digest", "latest.json"), digestJson);
   await write(join(dir, "digest", `${digest.week}.json`), digestJson);

@@ -11,6 +11,13 @@ export function num(x: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** ISO 8601 time -> unix seconds (null when missing or unparseable). */
+export function isoSeconds(x: unknown): number | null {
+  if (typeof x !== "string" || !x) return null;
+  const ms = Date.parse(x.replace(/(\.\d{3})\d+/, "$1"));
+  return Number.isFinite(ms) ? Math.round(ms / 1000) : null;
+}
+
 export function baseOf(ticker: string): string {
   return ticker.replace(/-(PERP|SWAP)$/i, "").toUpperCase();
 }
@@ -78,6 +85,9 @@ export function parseOmniStats(raw: Raw): { platform: Platform; markets: MarketR
       imp100k: impactBps(q.base, q.size_100k),
       o1k: omniCost(q.base, q.size_1k),
       o100k: omniCost(q.base, q.size_100k),
+      ...(q.size_1m ? { o1m: omniCost(q.base, q.size_1m) } : {}),
+      ...(isoSeconds(q.updated_at) !== null ? { qAt: isoSeconds(q.updated_at)! } : {}),
+      ...(!swap && num(f?.next?.interval_rate) !== null ? { fI: num(f?.next?.interval_rate) } : {}),
       v: {},
     });
   }

@@ -103,3 +103,37 @@ describe("X length", () => {
     expect(t.startsWith("Omni, week 2027-W01")).toBe(true);
   });
 });
+
+describe("X text with the weekly TradFi cost check", () => {
+  const at0 = Date.UTC(2026, 11, 6, 20, 0) / 1000;
+  const w49: Digest = {
+    ...w48Full,
+    t: at0,
+    week: "2026-W49",
+    tradfi: {
+      pair: "XAU",
+      perp: "XAU-PERP",
+      swap: "XAU-SWAP",
+      side: "long",
+      hours: 24,
+      n: 312,
+      first: at0 - 5 * 86400,
+      last: Date.UTC(2026, 11, 4, 20, 0) / 1000,
+      since: Date.UTC(2026, 11, 2, 12, 0) / 1000,
+      sizes: [
+        { size: 10_000, perp: 3.1, swap: 2.04, diff: 1.06 },
+        { size: 25_000, perp: 7.9, swap: 5.2, diff: 2.7 },
+        { size: 50_000, perp: 16.2, swap: 10.7, diff: 5.5 },
+      ],
+    },
+  };
+  it("adds date, size, duration and observation count, within 280, on the week's own link", () => {
+    const t = digestText(w49);
+    expect(t).toContain("Gold 24h long, $10K: perp $3.1 vs swap $2.0 (median of 312 checks to 4 Dec)");
+    expect(twitter.parseTweet(t).weightedLength).toBeLessThanOrEqual(X_MAX);
+    expect(t.endsWith("#/week/2026-W49")).toBe(true);
+  });
+  it("old archives without the check keep their text", () => {
+    expect(digestText(w48Full)).not.toContain("Gold 24h");
+  });
+});

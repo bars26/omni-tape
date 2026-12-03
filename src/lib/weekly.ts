@@ -77,7 +77,7 @@ export function xLength(text: string): number {
 /**
  * The "Copy summary for X" text for the digest on screen. The week and its own
  * archive link always stay; when the text is over 280, lines go in this order:
- * new listings, the OI jump, the funding gaps, the cost comparison.
+ * new listings, the OI jump, the funding gaps, the cost comparison, the gold perp vs swap check.
  */
 export function digestText(d: Digest): string {
   const p = d.platform;
@@ -94,8 +94,14 @@ export function digestText(d: Digest): string {
   const ex = costExamples(d);
   if (ex.length) lines.push([`$100K order, Omni quote vs HL book+fee: ${ex.map((e) => `${short(e.tk)} ${costUsd(e.omni)} vs ${costUsd(e.hl)}`).join(", ")}`, 3]);
 
+  const tf = d.tradfi;
+  const ten = tf?.sizes[0];
+  if (tf && tf.n && ten && ten.perp !== null && ten.swap !== null) {
+    const to = new Date(tf.last! * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    lines.push([`Gold 24h long, $${Math.round(ten.size / 1000)}K: perp ${costUsd(ten.perp)} vs swap ${costUsd(ten.swap)} (median of ${tf.n} checks to ${to})`, 4]);
+  }
   const build = (keep: [string, number][]) => [head, ...keep.map(([t]) => t), link].join("\n");
   let keep = lines;
-  for (let drop = 0; xLength(build(keep)) > X_MAX && drop <= 3; drop++) keep = keep.filter(([, pr]) => pr !== drop);
+  for (let drop = 0; xLength(build(keep)) > X_MAX && drop <= 4; drop++) keep = keep.filter(([, pr]) => pr !== drop);
   return build(keep);
 }

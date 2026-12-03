@@ -1,8 +1,10 @@
 // Rolling summaries built by the collector from each market's history: listing
 // dates, 24 h changes and a 7-day digest. Pure functions so they can be tested.
 
+import { costCheck, pairByKey, type CostCheck } from "./compare.ts";
 import { persistence, type HistRow } from "./history.ts";
 import type { Change, MarketRow, Platform } from "./types.ts";
+import type { VenueVolumes } from "./venues.ts";
 
 export const DAY = 86400;
 export const WEEK = 7 * DAY;
@@ -107,6 +109,10 @@ export interface Digest {
   longShift: DigestRow[];
   omniCheaper: DigestRow[]; // median $100K cost, Omni vs Hyperliquid
   omniDearer: DigestRow[];
+  /** Weekly TradFi cost check (gold, perp vs swap); absent in archives from before 4 Dec 2026. */
+  tradfi?: CostCheck;
+  /** 24 h perp volume on Omni and the on-chain venues near the digest time; absent before 4 Dec 2026. */
+  volumes?: VenueVolumes;
 }
 
 export function isoWeek(t: number): string {
@@ -134,9 +140,21 @@ export interface DigestInput {
   top?: number;
   minVol?: number; // ignore markets thinner than this in 24 h volume
   minOi?: number; // ignore OI changes on markets smaller than this
+  volumes?: VenueVolumes | null;
 }
 
-export function buildDigest({ now, markets, history, platformRows, listings, top = 10, minVol = 100_000, minOi = 1_000_000 }: DigestInput): Digest {
+/** The weekly TradFi cost check: a 24 h gold long, XAU-PERP vs XAU-SWAP, over the digest's 7 days. */
+function goldCheck(history: (tk: string) => HistRow[], now: number): { tradfi?: CostCheck } {
+  const p = pairByKey("XAU")!;
+  const perp = history(p.perp);
+  const swap = history(p.swap);
+  if (!perp.length || !swap.length) return {};
+  // Observations up to a day old: a hold that started later has not finished yet, but its estimate uses
+  // only what was known when it started, so the whole window counts.
+  return { tradfi: costCheck(p, perp, swap, now - WEEK, now) };
+}
+
+export function buildDigest({ now, markets, history, platformRows, listings, top = 10, minVol = 100_000, minOi = 1_000_000, volumes }: DigestInput): Digest {
   const steady: DigestRow[] = [];
   const oi: DigestRow[] = [];
   const longs: DigestRow[] = [];
@@ -196,5 +214,7 @@ export function buildDigest({ now, markets, history, platformRows, listings, top
     longShift: longs.sort(byAbs).slice(0, top),
     omniCheaper: cost.filter((r) => r.value > 0).sort((a, b) => (b.vol ?? 0) - (a.vol ?? 0)).slice(0, top),
     omniDearer: cost.filter((r) => r.value < 0).sort((a, b) => (b.vol ?? 0) - (a.vol ?? 0)).slice(0, top),
+    ...goldCheck(history, now),
+    ...(volumes ? { volumes } : {}),
   };
 }

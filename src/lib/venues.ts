@@ -91,3 +91,49 @@ export function parseLighterAggregate(raw: Raw): Partial<Record<Venue, FundingMa
   }
   return out;
 }
+
+// ---------- 24 h perp volume per venue (Omni's share among on-chain perp venues) ----------
+//
+// Each venue's own public API, summed over its perp markets. Definitions differ a
+// little: Hyperliquid's main dex only (builder-deployed HIP-3 dexes are not in
+// metaAndAssetCtxs), dYdX's indexer volume24H, Lighter's daily_quote_token_volume.
+
+export const LIGHTER_DETAILS_URL = "https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails";
+export const VOLUME_VENUES = ["omni", "hl", "lighter", "dydx"] as const;
+export type VolumeVenue = (typeof VOLUME_VENUES)[number];
+export interface VenueVolumes {
+  t: number;
+  vol: Record<VolumeVenue, number | null>;
+}
+
+const sum = (xs: unknown[], f: (x: Raw) => unknown): number | null => {
+  let n = 0;
+  let any = false;
+  for (const x of xs) {
+    const v = num(f(x));
+    if (v === null) continue;
+    n += v;
+    any = true;
+  }
+  return any ? n : null;
+};
+
+export function hlVolume(raw: Raw): number | null {
+  return Array.isArray(raw) && Array.isArray(raw[1]) ? sum(raw[1], (c) => c?.dayNtlVlm) : null;
+}
+export function dydxVolume(raw: Raw): number | null {
+  const m = raw?.markets;
+  return m && typeof m === "object" ? sum(Object.values(m), (x) => (x?.status && x.status !== "ACTIVE" ? null : x?.volume24H)) : null;
+}
+export function lighterVolume(raw: Raw): number | null {
+  const ob = raw?.order_book_details;
+  return Array.isArray(ob) ? sum(ob, (x) => (x?.market_type && x.market_type !== "perp" ? null : x?.daily_quote_token_volume)) : null;
+}
+
+/** Omni's share of the venues that reported; null unless Omni and at least one other did. */
+export function omniShare(v: VenueVolumes["vol"]): { share: number; total: number; venues: VolumeVenue[] } | null {
+  const have = VOLUME_VENUES.filter((k) => v[k] !== null && v[k]! > 0);
+  if (!have.includes("omni") || have.length < 2) return null;
+  const total = have.reduce((a, k) => a + v[k]!, 0);
+  return { share: v.omni! / total, total, venues: have };
+}

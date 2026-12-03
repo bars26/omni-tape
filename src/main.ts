@@ -4,12 +4,17 @@ import { ago, apr, bps, chg, esc, money, pct, price, pts, usd, when, DASH } from
 import { payRate, payTime, payWords, RATE_MISSING, swapFundLine, untilText } from "./lib/swapview.ts";
 import { marketFile, parseCsv, type HistRow } from "./lib/history.ts";
 import { bookCost, midOf, parseHlBook, parseLighterBook, TAKER_FEE, type Level } from "./lib/cost.ts";
-import { normalizeSymbol } from "./lib/venues.ts";
+import { normalizeSymbol, omniShare, type VolumeVenue } from "./lib/venues.ts";
 import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
 import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
-import { byHour, fillUsd, legEstimate, omniCostAt, pairEstimate, swapHold, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
+import { byHour, legEstimate, pairEstimate, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
+import { compare, costPart, hoursText as sessionHours, livePairs, MATCH_LABEL, NOT_PAIRED, pairByKey, pairOf, PAIRS, payText, perpLeg, swapLeg, type Comparison, type CostPart, type Leg, type PairDef } from "./lib/compare.ts";
+import { nyText } from "./lib/nytime.ts";
+import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
+import { classify, CLASS_LABEL, isTradfi, SOURCE_LABEL, TRADFI, type AssetClass, type ClassSource } from "./lib/classify.ts";
+import type { Polymarket } from "./lib/polymarket.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type SwapRates, type Venue } from "./lib/types.ts";
 
 const REPO = "bars26/omni-tape";
@@ -63,6 +68,7 @@ const app = document.getElementById("app")!;
 let snap: Snapshot | null = null;
 let loadError: string | null = null; // why latest.json failed, if it did
 let dataLoading = true; // latest.json still on its way
+let pmData: Polymarket | null = null; // Polymarket's VAR markets, read by the collector
 let dropRefresh: (() => void) | null = null; // repaints the VAR page when market data arrives
 let meta: { first: number; last: number; snapshots: number } | null = null;
 
@@ -75,8 +81,12 @@ interface ListState {
   sort: string;
   dir: 1 | -1;
   steady?: boolean; // funding page: only gaps that held one way through most of the last 24 h
+  cls?: "all" | "crypto" | "tradfi"; // markets page: asset class (separate from contract type)
+  sub?: AssetClass | ""; // markets page, TradFi only: one TradFi class
+  fresh?: boolean; // markets page: first seen in the last 7 days
 }
-const list: ListState = { q: "", type: "all", minVol: 0, sort: "vol", dir: -1 };
+const LIST_DEFAULT = { q: "", type: "all", minVol: 0, sort: "vol", dir: -1, cls: "all", sub: "", fresh: false } as const;
+const list: ListState = { ...LIST_DEFAULT };
 const gaps: ListState = { q: "", type: "perp", minVol: 100_000, sort: "gapAbs", dir: -1, steady: false };
 const costs: ListState = { q: "", type: "perp", minVol: 0, sort: "vol", dir: -1 };
 
@@ -90,6 +100,12 @@ async function getCsv(path: string): Promise<HistRow[]> {
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return parseCsv(await res.text());
+}
+
+/** 24 h volume over open interest: how many times the open positions turned over in a day. */
+function volOi(m: MarketRow): number | null {
+  const o = oi(m);
+  return m.vol === null || o === null || o <= 0 ? null : m.vol / o;
 }
 
 function longShare(m: MarketRow): number | null {
@@ -181,8 +197,20 @@ const SORTERS: Record<string, (m: MarketRow) => number | string | null> = {
   chg24: (m) => m.d24?.mark ?? null,
   oi24: (m) => m.d24?.oi ?? null,
   listed: (m) => m.listed ?? null,
+  voi: volOi,
   ...Object.fromEntries(VENUES.map((v) => [v, (m: MarketRow) => m.v[v] ?? null])),
 };
+
+/** The market's asset class: the collector's label, or the same rules here for snapshots taken before it labelled them. */
+function clsOf(m: MarketRow): AssetClass {
+  return m.cls ?? classify({ tk: m.tk, base: m.base, type: m.type, name: m.name, venues: Object.keys(m.v).length })[0];
+}
+function classMatch(st: ListState, m: MarketRow): boolean {
+  if (!st.cls || st.cls === "all") return true;
+  const c = clsOf(m);
+  if (st.cls === "crypto") return c === "crypto";
+  return isTradfi(c) && (!st.sub || c === st.sub);
+}
 
 function filtered(st: ListState, keep: (m: MarketRow) => boolean = () => true): MarketRow[] {
   if (!snap) return [];
@@ -190,6 +218,7 @@ function filtered(st: ListState, keep: (m: MarketRow) => boolean = () => true): 
   const key = SORTERS[st.sort] ?? SORTERS.vol;
   return snap.markets
     .filter((m) => (st.type === "all" || m.type === st.type) && (m.vol ?? 0) >= st.minVol)
+    .filter((m) => classMatch(st, m) && (!st.fresh || Boolean(m.listed)))
     .filter((m) => !q || m.tk.toUpperCase().includes(q) || m.name.toUpperCase().includes(q))
     .filter((m) => !st.steady || (steadiness(m) ?? 0) >= 0.8)
     .filter(keep)
@@ -224,6 +253,7 @@ function shell(active: string, body: string): string {
     <a href="#/var" class="${active === "var" ? "on" : ""}">VAR points</a>
     <a href="#/week" class="${active === "week" ? "on" : ""}">Weekly</a>
     <a href="#/watch" class="${active === "watch" ? "on" : ""}" id="nav-watch">★ Watchlist${watch.size ? ` <span class="badge">${watch.size}</span>` : ""}</a>
+    <a href="#/sources" class="${active === "sources" ? "on" : ""}" title="Data &amp; sources">Sources</a>
     <a href="#/about" class="${active === "about" ? "on" : ""}">About</a>
   </nav>
   <button class="theme" id="theme" aria-label="Toggle light or dark theme" title="Light / dark">◐</button>
@@ -273,7 +303,7 @@ function chgCell(x: number | null | undefined, fmt: (v: number | null | undefine
 }
 
 function newTag(m: MarketRow): string {
-  return m.listed ? ` <span class="tag new" title="Listed on Omni ${when(m.listed)}">NEW</span>` : "";
+  return m.listed ? ` <span class="tag new" title="First seen on Omni Tape ${when(m.listed)}; Omni publishes no listing date">NEW</span>` : "";
 }
 
 function fcell(x: number | null | undefined, title = ""): string {
@@ -311,7 +341,80 @@ function bpsUsdCell(x: number | null | undefined): string {
   return `<td class="num">${bps(x)} bps<div class="nm">${costUsd(orderUsd(x))}</div></td>`;
 }
 
+// The Markets filters live in the address (#/?c=tradfi&sub=commodity&type=swap&new=1),
+// so a filtered view can be linked and Back/Forward step through filter changes.
+function readList() {
+  const q = new URLSearchParams(location.hash.replace(/^#\/?/, "").split("?")[1] ?? "");
+  const one = <T extends string>(v: string | null, ok: readonly T[], d: T): T => (v && (ok as readonly string[]).includes(v) ? (v as T) : d);
+  list.cls = one(q.get("c"), ["all", "crypto", "tradfi"] as const, "all");
+  list.sub = list.cls === "tradfi" ? one(q.get("sub"), TRADFI, "" as AssetClass) : "";
+  list.type = one(q.get("type"), ["all", "perp", "swap"] as const, "all");
+  list.fresh = q.get("new") === "1";
+  list.q = q.get("q") ?? "";
+  const v = Number(q.get("vol"));
+  list.minVol = [10_000, 100_000, 1_000_000].includes(v) ? v : 0;
+  list.sort = q.get("sort") && SORTERS[q.get("sort")!] ? q.get("sort")! : "vol";
+  list.dir = q.get("dir") === "asc" ? 1 : -1;
+}
+function listHash(): string {
+  const q = new URLSearchParams();
+  if (list.cls && list.cls !== "all") q.set("c", list.cls);
+  if (list.sub) q.set("sub", list.sub);
+  if (list.type !== "all") q.set("type", list.type);
+  if (list.fresh) q.set("new", "1");
+  if (list.q) q.set("q", list.q);
+  if (list.minVol) q.set("vol", String(list.minVol));
+  if (list.sort !== "vol" || list.dir !== -1) {
+    q.set("sort", list.sort);
+    q.set("dir", list.dir === 1 ? "asc" : "desc");
+  }
+  const qs = q.toString();
+  return qs ? `#/?${qs}` : "#/";
+}
+function writeList(push: boolean) {
+  const h = listHash();
+  const cur = location.hash || "#/";
+  if (h === cur) return;
+  if (push) history.pushState(null, "", h);
+  else history.replaceState(null, "", h);
+}
+
+function classBar(): string {
+  const all = snap?.markets ?? [];
+  // Counts follow the contract type, volume and search filters, so each button says what it would show.
+  const base = filtered({ ...list, cls: "all", sub: "", fresh: list.fresh });
+  const n = (f: (m: MarketRow) => boolean) => base.filter(f).length;
+  const seg = (k: "all" | "crypto" | "tradfi", label: string, count: number) =>
+    `<button type="button" data-cls="${k}" class="${list.cls === k ? "on" : ""}" aria-pressed="${list.cls === k}">${label} <span class="muted">${count}</span></button>`;
+  const subs = TRADFI.map((c) => [c, n((m) => clsOf(m) === c)] as const).filter(([c, k]) => k > 0 || list.sub === c);
+  const newCount = filtered({ ...list, fresh: true }).length;
+  const unc = all.filter((m) => clsOf(m) === "unclassified").length;
+  return `<div class="clsbar" role="group" aria-label="Asset class">
+  ${seg("all", "All", base.length)}${seg("crypto", "Crypto", n((m) => clsOf(m) === "crypto"))}${seg("tradfi", "TradFi", n((m) => isTradfi(clsOf(m))))}
+  <button type="button" data-fresh class="fresh-btn ${list.fresh ? "on" : ""}" aria-pressed="${list.fresh}">New · 7d <span class="muted">${newCount}</span></button>
+</div>
+${
+  list.cls === "tradfi"
+    ? `<div class="clsbar sub" role="group" aria-label="TradFi class"><button type="button" data-sub="" class="${!list.sub ? "on" : ""}">All TradFi</button>${subs.map(([c, k]) => `<button type="button" data-sub="${c}" class="${list.sub === c ? "on" : ""}">${CLASS_LABEL[c]} <span class="muted">${k}</span></button>`).join("")}</div>`
+    : ""
+}${unc && list.cls !== "all" ? `<p class="muted small">${unc} market${unc === 1 ? "" : "s"} could not be classified and ${unc === 1 ? "shows" : "show"} only under All. <a href="#/sources">How classes are set</a></p>` : ""}`;
+}
+
+/** TradFi selected: how much of Omni's volume the matching markets carry, with the denominator shown. */
+function tradfiSummary(rows: MarketRow[]): string {
+  if (list.cls !== "tradfi" || !snap) return "";
+  const vol = rows.reduce((a, m) => a + (m.vol ?? 0), 0);
+  const total = snap.markets.reduce((a, m) => a + (m.vol ?? 0), 0);
+  const what = list.sub ? CLASS_LABEL[list.sub] : "TradFi";
+  return `<section class="kpis small tradfi-kpis">
+  <div><span>${esc(what)} markets</span><b>${rows.length}</b><small>matching the filters above</small></div>
+  <div><span>Their 24h volume</span><b>${usd(vol)}</b></div>
+  <div><span>Share of Omni's 24h volume</span><b>${total > 0 ? `${((vol / total) * 100).toFixed(vol / total < 0.01 ? 2 : 1)}%` : DASH}</b><small>${usd(vol)} of ${usd(total)}, the sum of all ${snap.markets.length} markets' 24h volume at ${when(snap.t)}</small></div>
+</section>`;
+}
+
 function viewMarkets(): string {
+  readList();
   const rows = filtered(list);
   const body = rows
     .slice(0, 400)
@@ -325,6 +428,7 @@ function viewMarkets(): string {
   <td class="num">${usd(oi(m))}</td>
   ${chgCell(m.d24?.oi, (v) => chg(v, 1))}
   <td class="num"><span class="skew" style="--l:${ls === null ? 0.5 : ls}" title="long ${pct(ls)} / short ${ls === null ? DASH : pct(1 - ls)}"></span>${pct(ls)}</td>
+  <td class="num">${volOi(m) === null ? DASH : `${volOi(m)!.toFixed(volOi(m)! < 10 ? 2 : 0)}×`}</td>
   ${omniFundCell(m)}
   ${fcell(venueMedian(m.v))}
   <td class="num">${bps(m.spread)}</td>
@@ -336,8 +440,10 @@ function viewMarkets(): string {
   return `<div class="mk-page">
 <div class="mk-find">${controls(list, "list")}<a href="#/watch" class="chip-link watch-link">★ Watchlist${watch.size ? ` (${watch.size})` : ""}</a></div>
 <details class="pwrap" id="pwrap" open><summary>Platform charts: TVL, open interest, volume</summary><section class="platform" id="platform"></section></details>
-${fresh.length ? `<div class="newbar"><span class="muted">New on Omni this week:</span> ${fresh.map((m) => `<a href="#/m/${encodeURIComponent(m.tk)}" class="chip-link" title="${esc(m.name)} · listed ${when(m.listed!)}">${esc(m.tk)}</a>`).join("")}</div>` : ""}
-<p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}</p>
+${fresh.length ? `<div class="newbar"><span class="muted">New on Omni in the last 7 days:</span> ${fresh.map((m) => `<a href="#/m/${encodeURIComponent(m.tk)}" class="chip-link" title="${esc(m.name)} · first seen on Omni Tape ${when(m.listed!)}">${esc(m.tk)}</a>`).join("")} <a href="#/?new=1" class="muted small">filter →</a></div>` : ""}
+${classBar()}
+${tradfiSummary(rows)}
+<p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}${list.fresh ? " · new = first seen on Omni Tape in the last 7 days (Omni publishes no listing date)" : ""}</p>
 <div class="table-wrap"><table>
 <thead><tr>
   ${th(list, "tk", "Market", "", "")}
@@ -347,6 +453,7 @@ ${fresh.length ? `<div class="newbar"><span class="muted">New on Omni this week:
   ${th(list, "oi", "Open int.")}
   ${th(list, "oi24", "OI 24 h", "Change in total open interest over the last 24 hours")}
   ${th(list, "long", "Long share", "Share of open interest that is long")}
+  ${th(list, "voi", "Vol/OI", "24h volume divided by open interest: how many times the open positions turned over in a day")}
   ${th(list, "f", "Funding", "Omni's next funding rate, annualized")}
   ${th(list, "med", "Elsewhere", "Median annualized funding on Hyperliquid, dYdX, Binance, Bybit and Lighter")}
   ${th(list, "spread", "Spread", "Base bid/ask spread in basis points")}
@@ -427,6 +534,50 @@ ${controls(costs, "costs")}
 </tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
+/** Every number on the site: what it is, where it comes from, and how it is worked out. */
+function viewSources(): string {
+  const raw = (f: string) => `<a href="https://github.com/${REPO}/blob/data/${f}" target="_blank" rel="noopener"><code>${f}</code></a>`;
+  const ms = snap?.markets ?? [];
+  const bySrc = new Map<string, number>();
+  for (const m of ms) {
+    const k = m.cs ?? "computed in the browser";
+    bySrc.set(k, (bySrc.get(k) ?? 0) + 1);
+  }
+  const doc = (path: string, label: string) => `<a href="https://docs.variational.io/${path}" target="_blank" rel="noopener">${label}</a>`;
+  const row = (what: string, src: string, how: string) => `<tr><td><b>${what}</b></td><td>${src}</td><td>${how}</td></tr>`;
+  return `<article class="prose wide">
+<h1>Data &amp; sources</h1>
+<p>Where each number on Omni Tape comes from and how it is worked out. Everything is read from public APIs every 15 minutes and kept on the ${raw("")} data branch, so any figure can be checked against the file it came from. Snapshot shown: ${snap ? when(snap.t) : DASH}.</p>
+<h2>Markets</h2>
+<div class="table-wrap flat"><table class="src-table"><thead><tr><th>Number</th><th>Source</th><th>How</th></tr></thead><tbody>
+${row("Mark, 24h volume, open interest", `Omni ${doc("technical-documentation/api", "/metadata/v2/stats")}`, "As published. Long share = long OI ÷ (long + short OI). Vol/OI = 24h volume ÷ total OI.")}
+${row("Funding (perps)", "Omni stats: <code>funding.next.annualized_rate</code>, <code>interval_rate</code>, <code>interval_seconds</code>", `Annualized for the table. One payment = annual × interval ÷ 365 days (${doc("omni/trading/funding-rates", "funding docs")}); positive means longs pay.`)}
+${row("Funding (swaps)", "Omni stats: <code>interval_long_rate</code>, <code>interval_short_rate</code>, <code>next_timestamp</code>", `Separate long and short rates, one payment per trading day at the 17:00 ET close; positive long = longs pay, positive short = shorts receive (${doc("omni/trading/swaps", "swaps docs")}). Never derived from each other.`)}
+${row("Elsewhere", "Hyperliquid and dYdX APIs; Binance, Bybit and Lighter via Lighter's funding feed", "Median of the venues that list the same base symbol, annualized.")}
+${row("Spread, buy $100K, cost", `Omni quotes (base, $1K, $100K, $1M on major markets) with <code>quotes.updated_at</code>; Hyperliquid order books`, "One-way cost = average of buying and selling the size against the base mid, fee included (Omni charges none; Hyperliquid 4.5 bps). Between quoted sizes the cost is interpolated and labelled; above the largest quote it is not priced.")}
+${row("New · 7d", "Omni Tape's own archive (" + raw("listings.json") + ")", "Omni publishes no listing date, so a market is new when Omni Tape first saw it in the last 7 days. Markets present on the archive's first day are not new, and a market that comes back after a gap keeps its first date.")}
+</tbody></table></div>
+<h2>Asset classes</h2>
+<p>Omni's API has no asset-class field, so each market gets one from a short list of rules, in this order, kept in ${raw("classes.json")} with the rule that set it. Contract type (perp or swap) is a separate filter.</p>
+<ol>
+<li><b>Omni's docs:</b> the ${doc("omni/trading/swaps#instrument-reference", "swaps instrument reference")} (commodities, indices, FX), the ${doc("omni/trading/tradfi", "TradFi perps underlying table")} (BZ, CL, COPPER, NATGAS, XAU, XAG, XPD, XPT, US500) and the ${doc("omni/trading/pre-ipo-perpetuals", "pre-IPO page")} (OPENAI, ANT).</li>
+<li><b>The market's name:</b> fund wording (ETF, iShares, SPDR, ProShares, Direxion, Invesco…) means an ETF; a company suffix (Inc., Corp., Ltd, plc, N.V., Holdings…) means a stock.</li>
+<li><b>Crypto evidence:</b> listed on a crypto perp venue we read, or its name matches a coin on <a href="https://docs.coingecko.com/reference/coins-list" target="_blank" rel="noopener">CoinGecko's coin list</a>.</li>
+<li>Anything else is <b>Unclassified</b> and shows only under All.</li>
+</ol>
+<p>Now: ${[...bySrc.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(SOURCE_LABEL[k as ClassSource] ?? k)} ${n}`).join(" · ")}. TradFi volume share = the matching markets' 24h volume ÷ the sum of all markets' 24h volume in the same snapshot.</p>
+<h2>Calculator: perp vs swap</h2>
+<p>Pairs are listed by hand from Omni's docs, never matched by ticker: ${PAIRS.map((p) => `${p.perp} vs ${p.swap} (${MATCH_LABEL[p.match].toLowerCase()})`).join("; ")}. Not paired: ${NOT_PAIRED.map((x) => `${x.tk} (${esc(x.why)})`).join("; ")}.</p>
+<p>Open and close use the one-way cost at the position size from that moment's quotes. Perp funding counts each payment inside the hold at the current rate and, separately, at the last 24 hours' average. Swap funding counts the published next payment for the chosen side, once; later payments are shown as not published yet, and no difference is shown while a total is partial. Swap hours follow the docs' New York schedule (DST handled by the browser's time-zone data); exchange holidays are not checked. Quotes older than 30 minutes at snapshot time are not priced.</p>
+<h2>Weekly</h2>
+<p>The TradFi cost check takes every 15-minute snapshot of the week in which both XAU-PERP and XAU-SWAP had quotes and the swap's next rate, and the swap was open at entry and 24 hours later, and prices a 24 h long with what was known at that moment. It reports medians, the count and the time range. Swap rates are recorded from 2 Dec 2026. Omni's share of on-chain perp volume adds each venue's own 24h figure: Omni stats, Hyperliquid <code>metaAndAssetCtxs</code> (main dex), Lighter <code>orderBookDetails</code>, dYdX indexer; Binance and Bybit are left out. Files: ${raw("digest/latest.json")} and one per ISO week, ${raw("volumes.json")}.</p>
+<h2>VAR page</h2>
+<p>Your drop = your points ÷ total points × FDV × airdrop share. The 32% share and the 150K weekly points are official; the 11.1M total is our estimate (see the page's Assumptions). Prediction-market figures come from Polymarket's public Gamma API (${raw("polymarket.json")}): "Yes" prices of the FDV markets, with the 50% point interpolated on a log scale between strikes.</p>
+<h2>Files</h2>
+<p>${["latest.json", "meta.json", "platform.csv", "m/BTC-PERP.csv", "listings.json", "classes.json", "volumes.json", "polymarket.json", "digest/latest.json"].map(raw).join(" · ")}</p>
+</article>`;
+}
+
 function viewAbout(): string {
   return `<article class="prose">
 <h1>About Omni Tape</h1>
@@ -450,6 +601,13 @@ function viewAbout(): string {
 </article>`;
 }
 
+/** "Compare perp & swap" on markets with a verified counterpart in the snapshot. */
+function comparePairLink(tk: string): string {
+  const p = pairOf(tk);
+  if (!p || !livePairs(snap?.markets ?? []).includes(p)) return "";
+  return ` · <a href="${compareLink(p.key, "long", 10_000, 24, "h")}">Compare perp &amp; swap: ${esc(p.perp)} vs ${esc(p.swap)} →</a>`;
+}
+
 async function viewMarket(tk: string): Promise<void> {
   const m = snap?.markets.find((x) => x.tk === tk);
   app.innerHTML = shell(
@@ -468,7 +626,7 @@ ${m ? `<section class="kpis small">
 </section>
 ${m.p24 && m.p24.n >= MIN_PERSIST ? `<p class="fresh">Last 24 h: Omni's funding was above the other venues' median in <b>${m.p24.above}</b> of ${m.p24.n} snapshots and below it in <b>${m.p24.below}</b> (average gap ${apr(m.p24.avg)}).</p>` : ""}` : ""}
 ${m && m.type === "swap" ? swapFundingBox(m) : ""}
-${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a trade on ${esc(tk)} in dollars →</a></p>` : ""}
+${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a trade on ${esc(tk)} in dollars →</a>${comparePairLink(tk)}</p>` : ""}
 <div class="range" role="group" aria-label="Range">${["1D", "3D", "7D", "30D", "All"].map((r) => `<button data-range="${r}">${r}</button>`).join("")}</div>
 <div id="c-f"></div><section class="chart" id="live-cost"><div class="chart-head"><h3>Cost to trade now</h3><button class="link" id="live-refresh">Refresh</button></div><p class="muted empty">Loading order books…</p></section><div id="c-c"></div><div id="c-hour"></div><div id="c-oi"></div><div id="c-p"></div><div id="c-v"></div>`,
   );
@@ -581,6 +739,29 @@ function weekCost(d: Digest): string {
 <p class="note">One-way cost of a $100K market order (buy and sell averaged), the median of the week's 15-minute snapshots in which both venues had a figure. Omni: its indicative quote for $100K, with no trading fee; the firm quote on submit can differ. Hyperliquid: its order book plus the 4.5 bps taker fee. Dollars are worked out from the unrounded medians. Shown: the busiest market where each venue was cheaper; full lists below.</p></section>`;
 }
 
+/** Omni's share of 24h perp volume among the on-chain venues, at the digest's time. */
+function weekShare(d: Digest): string {
+  const v = d.volumes;
+  if (!v) return "";
+  const sh = omniShare(v.vol);
+  if (!sh) return "";
+  const label: Record<VolumeVenue, string> = { omni: "Omni", hl: "Hyperliquid", lighter: "Lighter", dydx: "dYdX" };
+  return `<p class="fresh">Omni's share of on-chain perp volume: <b>${(sh.share * 100).toFixed(1)}%</b> of ${usd(sh.total)} (${sh.venues.map((k) => `${label[k]} ${usd(v.vol[k])}`).join(", ")}), 24h volume read ${when(v.t)} from each venue's own API. Hyperliquid's main dex only; centralized exchanges not included. <a href="#/sources">Sources</a></p>`;
+}
+
+/** Weekly TradFi cost check: a 24 h gold long, perp vs swap, at three sizes. */
+function weekTradfi(d: Digest): string {
+  const head = `<div class="chart-head"><h3>Weekly TradFi cost check · ${esc(d.week)}</h3></div><p class="note"><b>What did a 24-hour gold long cost at $10K, $25K and $50K?</b> XAU-PERP vs XAU-SWAP, both tracking spot gold.</p>`;
+  const c = d.tradfi;
+  if (!c) return `<section class="chart">${head}<p class="muted empty">Not in this week's archive: the check runs from week 2026-W49 on.</p></section>`;
+  if (!c.n) return `<section class="chart">${head}<p class="muted empty">No matched observations in this window yet${c.since ? ` (swap rates recorded since ${when(c.since).slice(0, 10)})` : ""}.</p></section>`;
+  const diff = (x: number | null) => (x === null ? DASH : Math.abs(x) < 0.005 ? "same" : `${x > 0 ? "swap" : "perp"} ${money(Math.abs(x))} less`);
+  return `<section class="chart week-tradfi">${head}<div class="table-wrap flat"><table class="calc-table">
+<thead><tr><th>Position</th><th class="num">${esc(c.perp)}<small>perp, median</small></th><th class="num">${esc(c.swap)}<small>swap, median</small></th><th class="num">Difference<small>median per observation</small></th></tr></thead>
+<tbody>${c.sizes.map((x) => `<tr><td>${money(x.size)} long, 24 h</td><td class="num">${money(x.perp)}</td><td class="num">${money(x.swap)}</td><td class="num">${diff(x.diff)}</td></tr>`).join("")}</tbody></table></div>
+<p class="note">Median over <b>${c.n}</b> matched 15-minute snapshots, ${when(c.first!)} to ${when(c.last!)}. Each snapshot is one observation: open and close from that moment's quotes, plus 24 hours of funding as known then (the perp's current rate held for the day; the swap's published next payment if it fell inside, at the long rate). Snapshots are used only when both contracts had quotes and the swap's next rate at the same moment, and when the swap was open at both entry and exit (New York hours, weekends excluded). Estimates from snapshots, not actual trade bills; price moves are not included. Swap rates are recorded from ${c.since ? when(c.since).slice(0, 10) : DASH}, so weeks before that have no check. <a href="${compareLink("XAU", "long", 10_000, 24, "h")}">Run the same comparison now →</a></p></section>`;
+}
+
 async function viewWeek(which: string) {
   app.innerHTML = shell("week", `<p class="loading">Loading the weekly digest…</p>`);
   bindShell();
@@ -615,7 +796,9 @@ ${
         .join("")}${d.gone.map((x) => `<span class="chip-link gone" title="last seen ${when(x.last)}">− ${esc(x.tk)}</span>`).join("")}</div></section>`
     : ""
 }
+${weekShare(d)}
 ${weekCost(d)}
+${weekTradfi(d)}
 ${digestList("Steadiest funding gaps", "Markets with $100K+ daily volume where Omni's funding stayed on one side of the other venues' median for most of the week.", d.steadyGaps, steadyCell, `<th class="num">Omni vs others</th><th class="num">Avg gap</th>`)}
 <div class="two">
 ${digestList("Open interest up", "Markets with $1M+ open interest, change over the window.", d.oiUp, (r) => `<td class="num pos">${chg(r.value, 0)}</td><td class="num">${usd(r.detail!.oiNow)}</td>`, `<th class="num">Change</th><th class="num">OI now</th>`)}
@@ -755,7 +938,8 @@ const CALC_VENUES: CalcVenue[] = ["omni", "hl", "lighter"];
 const CALC_LABEL: Record<CalcVenue, string> = { omni: "Omni", hl: "Hyperliquid", lighter: "Lighter" };
 
 interface CalcState {
-  mode: "one" | "pair";
+  mode: "one" | "pair" | "compare";
+  a: string; // compare: pair key, e.g. "XAU"
   m: string;
   side: Side;
   size: number;
@@ -769,26 +953,40 @@ function readCalc(): CalcState {
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const pick = <T extends string>(v: string | null, ok: readonly T[], d: T): T => (v && (ok as readonly string[]).includes(v) ? (v as T) : d);
   const num = (v: string | null, d: number) => (v !== null && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
+  const mode = pick(q.get("mode"), ["one", "pair", "compare"] as const, "one");
+  const cmp = mode === "compare"; // the comparison defaults to the gold example: $10K long for 24 hours
   return {
-    mode: pick(q.get("mode"), ["one", "pair"] as const, "one"),
+    mode,
+    a: pairByKey(q.get("a"))?.key ?? "XAU",
     m: q.get("m") ?? "BTC-PERP",
     side: pick(q.get("side"), ["long", "short"] as const, "long"),
     size: num(q.get("size"), 10_000),
-    hold: num(q.get("hold"), 3),
-    unit: pick(q.get("unit"), ["h", "d"] as const, "d"),
+    hold: num(q.get("hold"), cmp ? 24 : 3),
+    unit: pick(q.get("unit"), ["h", "d"] as const, cmp ? "h" : "d"),
     longOn: pick(q.get("long"), CALC_VENUES, "omni"),
     shortOn: pick(q.get("short"), CALC_VENUES, "hl"),
   };
 }
 
-function writeCalc(st: CalcState) {
+function calcHash(st: CalcState): string {
+  if (st.mode === "compare") {
+    return `#/calc?${new URLSearchParams({ mode: "compare", a: st.a, side: st.side, size: String(st.size), hold: String(st.hold), unit: st.unit })}`;
+  }
   const q = new URLSearchParams({ mode: st.mode, m: st.m, size: String(st.size), hold: String(st.hold), unit: st.unit });
   if (st.mode === "one") q.set("side", st.side);
   else {
     q.set("long", st.longOn);
     q.set("short", st.shortOn);
   }
-  history.replaceState(null, "", `#/calc?${q}`);
+  return `#/calc?${q}`;
+}
+
+/** A new calculation gets its own history entry, so Back returns to the previous inputs. */
+function writeCalc(st: CalcState, push = false) {
+  const h = calcHash(st);
+  if (h === location.hash) return;
+  if (push) history.pushState(null, "", h);
+  else history.replaceState(null, "", h);
 }
 
 function moneyCell(x: number | null | undefined, cls = ""): string {
@@ -805,15 +1003,27 @@ function viewCalc(): string {
   const st = readCalc();
   const opts = (snap?.markets ?? []).map((m) => `<option value="${esc(m.tk)}">${esc(m.name)}</option>`).join("");
   const venueSel = (k: string, v: CalcVenue) => `<select data-c="${k}">${CALC_VENUES.map((x) => `<option value="${x}" ${x === v ? "selected" : ""}>${CALC_LABEL[x]}</option>`).join("")}</select>`;
-  return `<div class="lede"><h1>Trade calculator</h1><p>What a position costs in dollars: opening and closing it (spread, slippage and taker fee) plus funding over the time you hold it, on Omni, Hyperliquid and Lighter. Funding is shown at the current rate and at the average of the last 24 hours, since it changes every interval. Price moves are not included. An estimate, not a quote and not advice.</p></div>
+  const sideSel = `<label>Side<select data-c="side"><option value="long" ${st.side === "long" ? "selected" : ""}>Long</option><option value="short" ${st.side === "short" ? "selected" : ""}>Short</option></select></label>`;
+  const pairs = livePairs(snap?.markets ?? []);
+  const cmp = st.mode === "compare";
+  const lede = cmp
+    ? `<p>The same position on an Omni perp and on the Omni swap for the same underlying, side by side: what opening it, closing it and holding it through funding would cost in dollars. Enter it once. Price moves are not included. An estimate, not a quote and not advice.</p>`
+    : `<p>What a position costs in dollars: opening and closing it (spread, slippage and taker fee) plus funding over the time you hold it, on Omni, Hyperliquid and Lighter. Funding is shown at the current rate and at the average of the last 24 hours, since it changes every interval. Price moves are not included. An estimate, not a quote and not advice.</p>`;
+  const fields = cmp
+    ? `<label>Underlying<select data-c="a">${(pairs.length ? pairs : PAIRS).map((p) => `<option value="${p.key}" ${p.key === st.a ? "selected" : ""}>${esc(p.label)} · ${p.perp} vs ${p.swap}</option>`).join("")}</select></label>
+  ${sideSel}
+  <label>Position size (USD)<input type="number" min="10" step="any" data-c="size" value="${st.size}"><span class="chips">${[10_000, 25_000, 50_000].map((x) => `<button type="button" data-size="${x}" class="${x === st.size ? "on" : ""}">$${x / 1000}K</button>`).join("")}</span><small class="muted">The position's notional value, not your margin.</small></label>`
+    : `<label>Market<input list="calc-markets" data-c="m" value="${esc(st.m)}" autocomplete="off" spellcheck="false"><datalist id="calc-markets">${opts}</datalist></label>
+  ${st.mode === "one" ? sideSel : `<label>Long on${venueSel("long", st.longOn)}</label><label>Short on${venueSel("short", st.shortOn)}</label>`}
+  <label>Size (USD)<input type="number" min="10" step="any" data-c="size" value="${st.size}"></label>`;
+  return `<div class="lede"><h1>Trade calculator</h1>${lede}</div>
 <div class="calc-tabs" role="tablist">
   <button data-mode="one" class="${st.mode === "one" ? "on" : ""}">One position</button>
   <button data-mode="pair" class="${st.mode === "pair" ? "on" : ""}">Long one venue, short another</button>
+  <button data-mode="compare" class="${cmp ? "on" : ""}">Compare perp &amp; swap</button>
 </div>
 <form class="calc" id="calc-form">
-  <label>Market<input list="calc-markets" data-c="m" value="${esc(st.m)}" autocomplete="off" spellcheck="false"><datalist id="calc-markets">${opts}</datalist></label>
-  ${st.mode === "one" ? `<label>Side<select data-c="side"><option value="long" ${st.side === "long" ? "selected" : ""}>Long</option><option value="short" ${st.side === "short" ? "selected" : ""}>Short</option></select></label>` : `<label>Long on${venueSel("long", st.longOn)}</label><label>Short on${venueSel("short", st.shortOn)}</label>`}
-  <label>Size (USD)<input type="number" min="10" step="any" data-c="size" value="${st.size}"></label>
+  ${fields}
   <label>Hold<span class="pair"><input type="number" min="0.1" step="any" data-c="hold" value="${st.hold}"><select data-c="unit"><option value="h" ${st.unit === "h" ? "selected" : ""}>hours</option><option value="d" ${st.unit === "d" ? "selected" : ""}>days</option></select></span></label>
   <button type="submit" class="go">Calculate</button>
 </form>
@@ -826,11 +1036,12 @@ function bindCalc() {
   const collect = (): CalcState => {
     const st = readCalc();
     const get = (k: string) => form.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-c="${k}"]`)?.value ?? "";
-    st.m = get("m").trim().toUpperCase() || st.m;
+    if (st.mode === "compare") st.a = pairByKey(get("a"))?.key ?? st.a;
+    else st.m = get("m").trim().toUpperCase() || st.m;
     st.size = Number(get("size")) > 0 ? Number(get("size")) : st.size;
     st.hold = Number(get("hold")) > 0 ? Number(get("hold")) : st.hold;
     st.unit = get("unit") === "h" ? "h" : "d";
-    if (st.mode === "one") st.side = get("side") === "short" ? "short" : "long";
+    if (st.mode !== "pair") st.side = get("side") === "short" ? "short" : "long";
     else {
       st.longOn = (get("long") as CalcVenue) || st.longOn;
       st.shortOn = (get("short") as CalcVenue) || st.shortOn;
@@ -840,15 +1051,33 @@ function bindCalc() {
   document.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) =>
     b.addEventListener("click", () => {
       const st = collect();
-      st.mode = b.dataset.mode === "pair" ? "pair" : "one";
-      writeCalc(st);
+      const mode = b.dataset.mode === "pair" ? "pair" : b.dataset.mode === "compare" ? "compare" : "one";
+      if (mode === st.mode) return;
+      st.mode = mode;
+      if (mode === "compare") {
+        // Start from the market's pair when there is one, and the defaults the comparison is built around.
+        st.a = pairOf(st.m)?.key ?? st.a;
+        if (st.unit === "d" && st.hold === 3) {
+          st.hold = 24; // the untouched default becomes the comparison's 24 hours
+          st.unit = "h";
+        }
+      }
+      writeCalc(st, true);
       route();
+    }),
+  );
+  form.querySelectorAll<HTMLButtonElement>("[data-size]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const inp = form.querySelector<HTMLInputElement>('[data-c="size"]')!;
+      inp.value = b.dataset.size!;
+      form.querySelectorAll("[data-size]").forEach((x) => x.classList.toggle("on", x === b));
+      form.requestSubmit();
     }),
   );
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const st = collect();
-    writeCalc(st);
+    writeCalc(st, true);
     runCalc(st);
   });
   runCalc(readCalc());
@@ -858,6 +1087,7 @@ let calcRun = 0;
 async function runCalc(st: CalcState) {
   const out = document.getElementById("calc-out")!;
   const run = ++calcRun;
+  if (st.mode === "compare") return runCompare(st, out, run);
   const m = snap?.markets.find((x) => x.tk === st.m);
   if (!m) {
     out.innerHTML = `<p class="warn">No market called ${esc(st.m)} in the latest snapshot. Pick one from the list.</p>`;
@@ -882,13 +1112,14 @@ async function runCalc(st: CalcState) {
   ]);
   if (run !== calcRun) return; // a newer calculation started
   const now = snap?.t ?? Date.now() / 1000;
+  const omniPart = costPart(st.size, m, now);
   const cost: Record<CalcVenue, number | null> = {
-    omni: omniCostAt(st.size, m.o1k, m.o100k),
+    omni: omniPart.bps,
     hl: typeof hl === "string" ? null : hl[0],
     lighter: typeof lt === "string" ? null : lt[0],
   };
   const why: Record<CalcVenue, string> = {
-    omni: st.size > 100_000 ? "Omni quotes up to $100K" : cost.omni === null ? "no quote" : st.size === 1_000 || st.size === 100_000 ? "indicative quote, no fee" : "between its $1K and $100K quotes, no fee",
+    omni: costNote(omniPart),
     hl: typeof hl === "string" ? hl : cost.hl === null ? "book too thin for this size" : "live book + 4.5 bps fee",
     lighter: typeof lt === "string" ? lt : cost.lighter === null ? "book too thin for this size" : "live book, no fee",
   };
@@ -902,12 +1133,15 @@ async function runCalc(st: CalcState) {
   const foot = `<p class="note">Entry and exit each use the one-way cost of a market order of this size (buy and sell averaged), so the exit is assumed to cost what the entry did. Funding assumes the rate holds for the whole hold; positive rates mean longs pay shorts on all three venues. Omni's numbers come from its indicative quotes ${ago(m ? (snap?.t ?? now) : now)}; its firm quote on submit can differ.</p>`;
 
   if (st.mode === "one" && m.type === "swap") {
-    out.innerHTML = head + swapCalc(m, st, hours, cost.omni, why.omni);
+    out.innerHTML = head + swapCalc(m, st, hours, why.omni);
     return;
   }
 
   if (st.mode === "one") {
-    const est = CALC_VENUES.map((v) => ({ v, e: legEstimate(st.size, hours, st.side, cost[v], rateNow[v], rateAvg[v]) }));
+    // Omni perps pay once per interval: count the payments inside the hold, the same way the perp & swap comparison does.
+    const omniLeg = perpLeg(m, st.size, st.side, Date.now() / 1000, hours, now, rateAvg.omni);
+    const omniEst = { entry: omniLeg.open.usd, exit: omniLeg.close.usd, fundingNow: omniLeg.fund.kind === "perp" ? omniLeg.fund.now : null, fundingAvg: omniLeg.fund.kind === "perp" ? omniLeg.fund.avg : null, totalNow: omniLeg.total, totalAvg: omniLeg.totalAvg };
+    const est = CALC_VENUES.map((v) => ({ v, e: v === "omni" ? omniEst : legEstimate(st.size, hours, st.side, cost[v], rateNow[v], rateAvg[v]) }));
     const best = est.filter((x) => x.e.totalNow !== null).sort((a, b) => a.e.totalNow! - b.e.totalNow!)[0]?.v;
     out.innerHTML = `${head}<div class="table-wrap"><table class="calc-table">
 <thead><tr><th>Venue</th><th class="num">Open</th><th class="num">Close</th><th class="num">Funding now</th><th class="num">Funding 24 h avg</th><th class="num">Total now</th><th class="num">Total 24 h avg</th></tr></thead>
@@ -937,19 +1171,152 @@ ${line("Hold needed to cover trading cost", hoursText(p.breakEvenHoursNow), hour
 }
 
 /** One swap position on Omni: open and close, plus only the funding payment Omni has published. */
-function swapCalc(m: MarketRow, st: CalcState, hours: number, oneWay: number | null, costNote: string): string {
+function swapCalc(m: MarketRow, st: CalcState, hours: number, costNoteText: string): string {
   const now = Date.now() / 1000;
-  const h = swapHold(st.size, st.side, now, hours, m.sw?.next ?? null, m.fAt);
-  const entry = oneWay === null ? null : fillUsd(st.size, oneWay);
-  const total = entry === null || h.known === null ? null : 2 * entry + h.known;
-  const n = m.sw?.next ?? null;
-  const fundLine = swapFundLine(h, st.side, n ? (st.side === "long" ? n.l : n.s) : null, now);
+  const leg = swapLeg(m, st.size, st.side, now, hours, snap?.t ?? now);
+  const f = leg.fund as Extract<Leg["fund"], { kind: "swap" }>;
+  const h = f.hold;
+  const fundLine = swapFundLine(h, st.side, f.rate, now);
   const fundCell = h.status === "no-rate" ? `<td class="num muted">${RATE_MISSING}</td>` : moneyCell(h.known);
   return `<div class="table-wrap"><table class="calc-table">
 <thead><tr><th>Venue</th><th class="num">Open</th><th class="num">Close</th><th class="num">Funding (published)</th><th class="num">Total known</th></tr></thead>
-<tbody><tr class="best"><td><b>Omni</b> <span class="muted">swap, ${st.side}</span><div class="nm">${esc(costNote)}</div></td>${moneyCell(entry)}${moneyCell(entry)}${fundCell}${moneyCell(total, "strong")}</tr></tbody></table></div>
-<p class="swap-calc-line">${fundLine}</p>
+<tbody><tr class="best"><td><b>Omni</b> <span class="muted">swap, ${st.side}</span><div class="nm">${esc(costNoteText)}</div></td>${moneyCell(leg.open.usd)}${moneyCell(leg.close.usd)}${fundCell}${moneyCell(leg.total, "strong")}</tr></tbody></table></div>
+<p class="swap-calc-line">${fundLine}</p>${sessionLine(leg, m.base)}
+${pairOf(m.tk) ? `<p class="fresh"><a href="${compareLink(pairOf(m.tk)!.key, st.side, st.size, st.hold, st.unit)}">Compare ${esc(m.tk)} with ${esc(pairOf(m.tk)!.perp)} →</a></p>` : ""}
 <p class="note">Swaps pay funding once per trading day at the daily close (about 17:00 New York), with separate long and short rates; only the next payment is published. A payment that covers a weekend or holiday already includes those days, so nothing is multiplied again. Holding through a payment means being open at that close. Swaps trade only on Omni, so Hyperliquid and Lighter are not compared. Omni's open/close cost comes from its indicative quotes; its firm quote on submit can differ.</p>`;
+}
+
+// ---------- compare perp & swap ----------
+
+function compareLink(a: string, side: Side, size: number, hold: number, unit: "h" | "d"): string {
+  return `#/calc?${new URLSearchParams({ mode: "compare", a, side, size: String(size), hold: String(hold), unit })}`;
+}
+
+/** Quoted sizes as Omni names them: $1K, $100K, $1M. */
+function sizeLabel(x: number | null): string {
+  if (x === null) return DASH;
+  return x >= 1e6 ? `$${x / 1e6}M` : `$${x / 1e3}K`;
+}
+
+function costNote(c: CostPart): string {
+  if (c.stale) return "quote older than 30 min at snapshot time, not priced";
+  switch (c.basis) {
+    case "quoted":
+      return `Omni quote at ${sizeLabel(c.lo)}, no fee`;
+    case "below":
+      return "Omni's $1K quote (its smallest size), no fee";
+    case "between":
+      return `Estimated between quoted sizes (${sizeLabel(c.lo)} and ${sizeLabel(c.hi)}), no fee`;
+    case "above":
+      return "above Omni's largest quoted size, not priced";
+    default:
+      return "no quote";
+  }
+}
+
+const SESSION_WORD = { open: "open", "closed-weekend": "closed (weekend)", "closed-hours": "closed (outside its hours)", unknown: "hours not listed" } as const;
+
+function sessionLine(leg: Leg, base: string): string {
+  if (leg.type !== "swap") return "";
+  const bad = leg.sessionOpen !== "open" || leg.sessionClose !== "open";
+  if (!bad) return "";
+  const parts: string[] = [];
+  if (leg.sessionOpen !== "open") parts.push(`at entry the swap is ${SESSION_WORD[leg.sessionOpen]}`);
+  if (leg.sessionClose !== "open") parts.push(`at exit it is ${SESSION_WORD[leg.sessionClose]}`);
+  return `<p class="warn">${esc(leg.tk)}: ${parts.join(", and ")}. Orders do not fill while a swap is closed; standard hours are ${esc(sessionHours(base))}. Exchange holidays are not checked.</p>`;
+}
+
+async function runCompare(st: CalcState, out: HTMLElement, run: number) {
+  const p = pairByKey(st.a);
+  const perpM = snap?.markets.find((x) => x.tk === p?.perp);
+  const swapM = snap?.markets.find((x) => x.tk === p?.swap);
+  if (!p || !perpM || !swapM) {
+    out.innerHTML = `<p class="warn">${p ? `${esc(p.perp)} or ${esc(p.swap)} is not in the latest snapshot.` : "Unknown underlying."} Pick another underlying.</p>`;
+    return;
+  }
+  out.innerHTML = `<p class="muted">Reading the last 24 hours of perp funding…</p>`;
+  const rows = await getCsv(marketFile(perpM.tk)).catch(() => []);
+  if (run !== calcRun) return;
+  const snapT = snap?.t ?? Date.now() / 1000;
+  const start = Date.now() / 1000;
+  const hours = st.unit === "d" ? st.hold * 24 : st.hold;
+  const avg = trailingMean(rows, "fo", snapT);
+  const c = compare(perpLeg(perpM, st.size, st.side, start, hours, snapT, avg), swapLeg(swapM, st.size, st.side, start, hours, snapT));
+  out.innerHTML = compareHtml(p, perpM, swapM, c, st, start, hours);
+  out.querySelector<HTMLButtonElement>("#cmp-copy")?.addEventListener("click", () => {
+    const url = location.origin + location.pathname + calcHash(st);
+    const note = out.querySelector<HTMLElement>("#cmp-copied")!;
+    const fallback = () => (note.innerHTML = `<input readonly value="${esc(url)}" onfocus="this.select()">`);
+    if (!navigator.clipboard?.writeText) return fallback();
+    navigator.clipboard.writeText(url).then(() => (note.textContent = "Link copied"), fallback);
+  });
+}
+
+function compareHtml(p: PairDef, perpM: MarketRow, swapM: MarketRow, c: Comparison, st: CalcState, start: number, hours: number): string {
+  const { perp, swap } = c;
+  const pf = perp.fund as Extract<Leg["fund"], { kind: "perp" }>;
+  const sf = swap.fund as Extract<Leg["fund"], { kind: "swap" }>;
+  const holdText = `${st.hold} ${st.unit === "d" ? (st.hold === 1 ? "day" : "days") : st.hold === 1 ? "hour" : "hours"}`;
+  const cell = (x: string, cls = "") => `<td class="num ${cls}">${x}</td>`;
+  const payCell = (usdV: number | null, sub = "", cls = "") => cell(`${payText(usdV)}${sub ? `<small>${sub}</small>` : ""}`, cls);
+  const costCell = (part: CostPart) => cell(`${part.usd === null ? "Unknown" : money(part.usd)}<small>${esc(costNote(part))}</small>`);
+  const ratePct = (r: number | null) => (r === null ? DASH : payRate(r));
+  // Perp funding at the current rate, and at the trailing 24 h average.
+  const perpNowSub = pf.payments ? `${pf.payments} payment${pf.payments === 1 ? "" : "s"} × ${ratePct(pf.rateNow)} (every ${(pf.intS ?? 0) / 3600} h), if the current rate holds` : "no payment inside the hold";
+  const perpAvgSub = pf.rateAvg === null ? "no 24 h history yet" : `${pf.payments} × ${ratePct(pf.rateAvg)}, the last 24 h average`;
+  const h = sf.hold;
+  let swapSub: string;
+  let swapUsd: number | null = h.known;
+  if (h.status === "unpublished") {
+    swapSub = "Not published yet: Omni publishes the next payment's rates after each payment";
+    swapUsd = null;
+  } else if (h.status === "no-rate") swapSub = RATE_MISSING;
+  else if (h.status === "after-hold") swapSub = `no payment inside the hold; the next is ${nyText(h.nextAt!)}`;
+  else swapSub = `1 payment, ${nyText(h.nextAt!)}, at the published ${st.side} rate of ${ratePct(sf.rate)}${h.later ? `; ${h.later} later payment${h.later === 1 ? "" : "s"}: Not published yet` : ""}`;
+  const swapFundCell = h.status === "unpublished" ? cell(`Not published yet<small>${swapSub}</small>`, "muted") : payCell(swapUsd, esc(swapSub));
+  const totalCell = (l: Leg, t: number | null) =>
+    cell(`<b>${t === null ? "Unknown" : payText(t)}</b>${l.complete ? "" : `<small>${l.total === null ? "a part is unknown" : "known part only: later payments not published yet"}</small>`}`, "strong");
+  const swapPartial = swap.total !== null && !swap.complete;
+  const swapTotalCell = swapPartial ? cell(`<b>${payText(swap.total)}</b><small>Known part only: ${h.later} later payment${h.later === 1 ? "" : "s"} not published yet</small>`, "strong") : totalCell(swap, swap.total);
+
+  // Why the two differ: trading cost and funding, each perp minus swap, only when both are known.
+  const tradeDiff = perp.open.usd !== null && swap.open.usd !== null ? 2 * (perp.open.usd - swap.open.usd) : null;
+  const fundDiff = pf.now !== null && swap.complete && h.known !== null ? pf.now - h.known : null;
+  const diffWords = (d: number | null, basis: string) => {
+    if (d === null) return "";
+    if (Math.abs(d) < 0.005) return `<li>${basis}: the two cost the same, to the cent.</li>`;
+    return `<li>${basis}: the <b>${d > 0 ? "swap" : "perp"}</b> costs <b>${money(Math.abs(d))}</b> less than the ${d > 0 ? "perp" : "swap"}.</li>`;
+  };
+  const why: string[] = [];
+  if (tradeDiff !== null) why.push(`opening and closing: ${money(Math.abs(tradeDiff))} ${tradeDiff > 0 ? "more on the perp" : tradeDiff < 0 ? "more on the swap" : "either way"} (each side's quoted spread at this size)`);
+  if (fundDiff !== null) why.push(`funding: ${money(Math.abs(fundDiff))} ${fundDiff > 0 ? "more on the perp" : fundDiff < 0 ? "more on the swap" : "either way"} (perp: ${pf.payments} payment${pf.payments === 1 ? "" : "s"} at its current rate; swap: ${h.status === "in-hold" ? "one daily payment at the published rate" : "no payment in the hold"})`);
+  const verdict =
+    c.diffNow === null
+      ? `<p class="warn">No difference shown: ${!swap.complete && swap.total !== null ? `the swap total covers only the payment Omni has published (${h.later} later payment${h.later === 1 ? " is" : "s are"} not published yet), so the two totals do not cover the same hold. Shorten the hold to compare like for like.` : "one of the totals is unknown (see the cells marked Unknown or Not published yet)."}</p>`
+      : `<ul class="cmp-verdict">${diffWords(c.diffNow, "At the perp's current funding rate")}${diffWords(c.diffAvg, "At the perp's last-24 h average rate")}</ul>${why.length ? `<p class="note">Where the gap comes from: ${why.join("; ")}.</p>` : ""}`;
+
+  const qWhen = (l: Leg) => (l.qAt ? `${when(l.qAt)}` : "time not recorded");
+  return `<p class="count">${esc(p.label)} · ${st.side === "long" ? "Long" : "Short"} · ${money(st.size)} position · held ${holdText} from now (${nyText(start)}) · price moves not included</p>
+<div class="table-wrap"><table class="calc-table cmp-table">
+<thead><tr><th></th><th class="num">${esc(perp.tk)}<small>perpetual</small></th><th class="num">${esc(swap.tk)}<small>swap</small></th></tr></thead>
+<tbody>
+<tr><td>Tracks</td>${cell(`<small>${esc(p.perpRef)}</small>`)}${cell(`<small>${esc(p.swapRef)}</small>`)}</tr>
+<tr><td>Open <small>estimated</small></td>${costCell(perp.open)}${costCell(swap.open)}</tr>
+<tr><td>Close <small>estimated from today's quote</small></td>${costCell(perp.close)}${costCell(swap.close)}</tr>
+<tr><td>Funding <small>at the perp's current rate</small></td>${payCell(pf.now, esc(perpNowSub))}${swapFundCell}</tr>
+<tr><td>Funding <small>at the perp's 24 h average</small></td>${payCell(pf.avg, esc(perpAvgSub))}${cell(`<small>same as above: swap rates are published, not averaged</small>`, "muted")}</tr>
+<tr class="cmp-rehead" aria-hidden="true"><td></td><td class="num">${esc(perp.tk)}</td><td class="num">${esc(swap.tk)}</td></tr>
+<tr class="best"><td><b>Total</b> <small>current perp rate</small></td>${totalCell(perp, perp.total)}${swapTotalCell}</tr>
+<tr><td><b>Total</b> <small>perp 24 h average</small></td>${totalCell(perp, perp.totalAvg)}${swapPartial ? cell(`<small>known part only, as above</small>`, "muted") : cell(`<small>same as above</small>`, "muted")}</tr>
+<tr><td>Trading hours</td>${cell("<small>24/7</small>")}${cell(`<small>${esc(sessionHours(swapM.base))}; ${SESSION_WORD[swap.sessionOpen]} now</small>`)}</tr>
+<tr><td>Quote time</td>${cell(`<small>${qWhen(perp)}</small>`)}${cell(`<small>${qWhen(swap)}</small>`)}</tr>
+</tbody></table></div>
+${sessionLine(swap, swapM.base)}
+${verdict}
+<p class="note"><b>${MATCH_LABEL[p.match]}.</b> ${esc(p.why)} Sources: Omni's <a href="https://docs.variational.io/omni/trading/tradfi" target="_blank" rel="noopener">TradFi perps</a> and <a href="https://docs.variational.io/omni/trading/swaps#instrument-reference" target="_blank" rel="noopener">swaps instrument reference</a>.${p.key === "XAU" ? ` ${NOT_PAIRED.map((x) => `${x.tk} is not used: ${x.why}.`).join(" ")}` : ""}</p>
+<p class="note">How it is counted: open and close each use the one-way cost of a market order of this size (buy and sell averaged) from Omni's indicative quotes, so the close is estimated from today's quote and can differ when you actually close. Omni charges no trading fee. Perp funding is paid every ${(perpM.intS ?? 0) / 3600} h; a positive rate means longs pay. The swap pays once per trading day at the daily close (17:00 New York), with separate published long and short rates; a payment that covers a weekend or holiday already includes those days and is counted once. A payment counts when the position is open at that moment.</p>
+<p class="note"><b>Hyperliquid and Lighter: No verified match.</b> We have not confirmed that a market there tracks the same reference, so none is shown; that does not mean ${esc(p.label.toLowerCase())} is not traded there.</p>
+<p class="fresh">Data: Omni snapshot ${snap ? `${when(snap.t)} (${ago(snap.t)})` : DASH}. <button type="button" class="link" id="cmp-copy">Copy link to this comparison</button> <span class="muted" id="cmp-copied" aria-live="polite"></span></p>`;
 }
 
 // ---------- live order books (market page) ----------
@@ -1052,6 +1419,29 @@ function bindShell() {
 }
 
 function bindList(st: ListState, rerender: () => void) {
+  // On Markets every change goes into the address; typing replaces the entry, clicks add one.
+  const isList = st === list;
+  const commit = (push: boolean) => {
+    if (isList) writeList(push);
+    rerender();
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-cls]").forEach((b) =>
+    b.addEventListener("click", () => {
+      st.cls = b.dataset.cls as ListState["cls"];
+      st.sub = "";
+      commit(true);
+    }),
+  );
+  document.querySelectorAll<HTMLButtonElement>("[data-sub]").forEach((b) =>
+    b.addEventListener("click", () => {
+      st.sub = (b.dataset.sub ?? "") as AssetClass | "";
+      commit(true);
+    }),
+  );
+  document.querySelector<HTMLButtonElement>("[data-fresh]")?.addEventListener("click", () => {
+    st.fresh = !st.fresh;
+    commit(true);
+  });
   document.querySelectorAll<HTMLElement>(".controls [data-k]").forEach((el) => {
     const k = el.dataset.k as "q" | "type" | "minVol" | "steady";
     el.addEventListener(k === "q" ? "input" : "change", () => {
@@ -1060,6 +1450,7 @@ function bindList(st: ListState, rerender: () => void) {
       else if (k === "steady") st.steady = v === "1";
       else if (k === "type") st.type = v as ListState["type"];
       else st.q = v;
+      if (isList) writeList(k !== "q");
       rerender();
       if (k === "q") {
         const inp = document.querySelector<HTMLInputElement>('.controls [data-k="q"]')!;
@@ -1076,7 +1467,7 @@ function bindList(st: ListState, rerender: () => void) {
         st.sort = key;
         st.dir = key === "tk" ? 1 : -1;
       }
-      rerender();
+      commit(false);
     }),
   );
 }
@@ -1134,6 +1525,24 @@ function needText(st: DropState, fdv: number, short = false): string {
   return pointsLabel(n.points);
 }
 
+/** Polymarket's prices for VAR's FDV and launch date, as market prices with their time and source. */
+function pmBox(): string {
+  const p = pmData;
+  if (!p || (!p.fdv && !p.launch)) return "";
+  const parts: string[] = [];
+  const f = p.fdv;
+  if (f && f.median !== null) {
+    const use = Math.max(FDV_MIN, Math.round(f.median / 1e7) * 1e7);
+    const hi = f.strikes.find((s) => s.yes <= 0.5);
+    const lo = [...f.strikes].reverse().find((s) => s.yes >= 0.5);
+    parts.push(`traders put about even odds on VAR's FDV one day after launch being above <b>${fdvLabel(f.median)}</b> (between the ${lo ? fdvLabel(lo.fdv) : DASH} market at ${lo ? +(lo.yes * 100).toFixed(1) : DASH}% and the ${hi ? fdvLabel(hi.fdv) : DASH} market at ${hi ? +(hi.yes * 100).toFixed(1) : DASH}%) <button type="button" class="use" data-pmfdv="${use}">Use ${fdvLabel(use)}</button>`);
+  }
+  const l = p.launch?.open[0];
+  if (l) parts.push(`"${esc(l.q)}" trades at <b>${Math.round(l.yes * 100)}%</b> Yes`);
+  if (!parts.length) return "";
+  return `<p class="pm-line"><b>Prediction market</b> · <a href="${esc(f?.url ?? p.launch!.url)}" target="_blank" rel="noopener">Polymarket</a>, read ${when(p.t)}: ${parts.join("; ")}.<br><small class="muted">What traders paid${f?.vol ? ` (${usd(f.vol)} traded across the FDV markets)` : ""}, interpolated on a log scale between strikes; not a forecast by Omni Tape and not advice.${l ? ` See also <a href="${esc(p.launch!.url)}" target="_blank" rel="noopener">the launch-date market</a>.` : ""}</small></p>`;
+}
+
 function viewDrop(): string {
   const st = readDrop(location.hash.split("?")[1] ?? "");
   const num = (k: string, v: number | null, extra = "") =>
@@ -1144,14 +1553,20 @@ ${regBox()}
 <form class="calc" id="drop-form" onsubmit="return false">
   <label>Your points${num("pts", st.points)}${err("pts")}</label>
   <label>Target (USD, optional)${num("target", st.target || null, 'placeholder="e.g. 5000"')}${err("target")}</label>
-  <label>Estimated total points at TGE${num("total", st.total)}${err("total")}</label>
+  <label>Estimated total points at TGE${num("total", st.total)}<small class="muted" id="total-kind"></small>${err("total")}</label>
   <label>Airdrop share (%)${num("share", Number.isFinite(st.share) ? +(st.share * 100).toPrecision(15) : null)}${err("share")}</label>
 </form>
+<details class="note total-meaning"><summary>Which "total points"?</summary><ul class="drop-notes">
+<li><b>Estimated total points at TGE</b> (the default, ${totalLabel(DEFAULT_TOTAL_POINTS)}): every point expected to exist when the airdrop is split, our estimate (see Assumptions). This is the number the formula needs.</li>
+<li><b>Your custom total:</b> type any other number; the result then says "a custom total".</li>
+<li><b>Announced points to date</b> is not offered. Variational has published no cumulative total, and public tallies we found add up the weekly drops but leave out some weeks and the referral and boost points, so none can be checked against a source, a date and its coverage. A total to date would also undercount the drops still to come before TGE.</li>
+</ul></details>
 <section class="drop-fdv">
   <div class="drop-fdv-head"><span>FDV <small class="muted" id="drop-fdv-hint"></small></span><b id="drop-fdv-val"></b></div>
   <input type="range" id="drop-slider" min="0" max="1000" step="1" value="${sliderFromFdv(st.fdv)}" aria-label="FDV">
   <div class="drop-chips">${SCENARIOS.map((f) => `<button type="button" data-fdv="${f}">${fdvLabel(f)}</button>`).join("")}</div>
   ${err("fdv")}
+  <div id="pm-box">${pmBox()}</div>
 </section>
 <div id="drop-out"></div>
 <section class="chart"><div class="chart-head"><h3>What did your points cost?</h3></div>
@@ -1186,6 +1601,8 @@ function dropOut(st: DropState, errs: DropErrors): string {
   const flt = tgeFloat(st.share);
   const cards = `<section class="drop-result" aria-label="Estimate">
 <p class="drop-assume"><b>Scenario, not a forecast:</b> ${esc(dropAssumption(st))}.</p>
+<div class="drop-used"><span>FDV <b>${fdvLabel(st.fdv)}</b></span><span>Airdrop share <b>${sharePctLabel(st.share)}</b></span><span>Total points <b>${totalLabel(st.total)}</b> <small>${totalKind(st.total) === "estimate" ? "estimated at TGE" : "your custom total"}</small></span></div>
+<p class="drop-formula"><span class="muted">Your points ÷ total points × FDV × airdrop share</span><br><code>${esc(formulaText(st))}</code><br><small class="muted">The airdrop is a fixed slice of the FDV shared by every point, so a larger total leaves less per point: double the total and the estimate halves.</small></p>
 <div class="kpis drop-kpis">
   <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b><small>estimate</small></div>
   <div><span>Your drop · ${pointsLabel(st.points)} ${pointWord(st.points)}</span>${eligible ? `<b>${money(per * st.points)}</b><small>estimate, if split by points</small>` : `<b class="neg">Not eligible</b><small>Variational's minimum to claim is ${MIN_POINTS} point</small>`}</div>
@@ -1262,7 +1679,7 @@ function costOut(st: DropState, errs: DropErrors, live: number | null): string {
 /** The exact text Share on X posts; same labels as the cards. */
 /** The one assumption behind every dollar figure, worded the same on the card and in the X text. */
 function dropAssumption(st: DropState): string {
-  return `${fdvLabel(st.fdv)} FDV, the ${sharePctLabel(st.share)} airdrop split in proportion to points among ${totalLabel(st.total)} total points`;
+  return `${fdvLabel(st.fdv)} FDV, the ${sharePctLabel(st.share)} airdrop split in proportion to points among ${totalPhrase(st.total)}`;
 }
 
 function dropTweet(st: DropState): string {
@@ -1294,6 +1711,9 @@ function bindDrop() {
     document.querySelector<HTMLElement>(".drop-share")!.hidden = !ok;
     if (ok) history.replaceState(null, "", `#/var?${writeDrop(st)}`);
     document.getElementById("drop-fdv-val")!.textContent = fdvLabel(st.fdv);
+    document.getElementById("total-kind")!.textContent = Number.isFinite(st.total) ? (totalKind(st.total) === "estimate" ? "Our estimate (see Assumptions)" : "Your custom total") : "";
+    const pb = document.getElementById("pm-box");
+    if (pb && pmData && !pb.childElementCount) pb.innerHTML = pmBox();
     document.getElementById("drop-fdv-hint")!.textContent = st.fdv > FDV_MAX ? "from the table, above the slider's range" : "";
     document.querySelectorAll<HTMLButtonElement>("[data-fdv]").forEach((b) => b.classList.toggle("on", Number(b.dataset.fdv) === st.fdv));
     const auto = st.abps ?? live;
@@ -1334,6 +1754,10 @@ function bindDrop() {
   };
   slider.addEventListener("input", () => setFdv(fdvFromSlider(Number(slider.value))));
   document.querySelectorAll<HTMLButtonElement>("[data-fdv]").forEach((b) => b.addEventListener("click", () => setFdv(Number(b.dataset.fdv))));
+  document.getElementById("pm-box")?.addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-pmfdv]");
+    if (b) setFdv(Number(b.dataset.pmfdv));
+  });
   out.addEventListener("click", (ev) => {
     const r = (ev.target as HTMLElement).closest<HTMLElement>("[data-bfdv]");
     if (!r) return;
@@ -1399,7 +1823,14 @@ async function route() {
     window.scrollTo(0, 0);
     return;
   }
+  if (h === "sources") {
+    app.innerHTML = shell("sources", viewSources());
+    bindShell();
+    window.scrollTo(0, 0);
+    return;
+  }
   const which = h === "funding" ? "funding" : h === "cost" ? "cost" : h === "about" ? "about" : h === "watch" ? "watch" : "markets";
+  const sameMarkets = which === "markets" && document.querySelector(".mk-page") !== null;
   const render = () => {
     if (which === "watch") {
       app.innerHTML = shell(which, viewWatch());
@@ -1417,7 +1848,7 @@ async function route() {
     }
   };
   render();
-  window.scrollTo(0, 0);
+  if (!sameMarkets) window.scrollTo(0, 0); // filter changes and Back/Forward keep the reader's place
 }
 
 async function boot() {
@@ -1434,7 +1865,11 @@ async function boot() {
   const load = (async () => {
     try {
       base = await resolveBase();
-      [snap, meta] = await Promise.all([getJson<Snapshot>("latest.json"), getJson<typeof meta>("meta.json").catch(() => null)]);
+      [snap, meta, pmData] = await Promise.all([
+        getJson<Snapshot>("latest.json"),
+        getJson<typeof meta>("meta.json").catch(() => null),
+        getJson<Polymarket>("polymarket.json").catch(() => null),
+      ]);
     } catch (e) {
       snap = null;
       loadError = String(e);

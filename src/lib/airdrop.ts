@@ -314,3 +314,27 @@ export function tgeFloat(share: number): { lo: number; hi: number } | null {
   return { lo: OFFICIAL_SPLIT.genesis, hi: OFFICIAL_SPLIT.genesis + OFFICIAL_SPLIT.ecosystem };
 }
 export const FLOAT_UNSPECIFIED = "Day-one circulating supply is unspecified in this scenario";
+
+// ---------- what the total means ----------
+//
+// Three different numbers get called "total points"; the page keeps them apart:
+// - announced points to date: Variational has published no cumulative total, and
+//   public tallies are partial (they skip weeks and referral points), so this one
+//   is not offered;
+// - estimated total points at TGE: our estimate (DEFAULT_TOTAL_POINTS), the default;
+// - a custom total: whatever the reader types.
+
+export type TotalKind = "estimate" | "custom";
+export function totalKind(total: number): TotalKind {
+  return total === DEFAULT_TOTAL_POINTS ? "estimate" : "custom";
+}
+export function totalPhrase(total: number): string {
+  return totalKind(total) === "estimate" ? `an estimated ${totalLabel(total)} total points at TGE` : `a custom total of ${totalLabel(total)} points`;
+}
+
+/** The arithmetic behind "Your drop", with the reader's numbers: "1,000 ÷ 11,100,000 × $1,000,000,000 × 32% = $28,828.83". */
+export function formulaText(st: Pick<DropState, "points" | "total" | "fdv" | "share">): string {
+  const v = (st.points / st.total) * st.fdv * st.share;
+  const usd = (x: number) => `$${x.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 })}`;
+  return `${pointsLabel(st.points)} ÷ ${pointsLabel(st.total)} × ${usd(st.fdv)} × ${sharePctLabel(st.share)} = ${usd(v)}`;
+}

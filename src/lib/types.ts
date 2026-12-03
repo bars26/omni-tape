@@ -1,5 +1,7 @@
 // Shared shapes for the collector (Node) and the site (browser).
 
+import type { AssetClass, ClassSource } from "./classify.ts";
+
 export const VENUES = ["hl", "dydx", "binance", "bybit", "lighter"] as const;
 export type Venue = (typeof VENUES)[number];
 
@@ -31,12 +33,17 @@ export interface MarketRow {
   // One-way cost of a market order (buy/sell averaged), bps of that venue's mid, taker fee included.
   o1k: number | null; // Omni, $1K (indicative quote)
   o100k: number | null; // Omni, $100K (indicative quote)
+  o1m?: number | null; // Omni, $1M (major markets only)
+  qAt?: number; // when Omni fetched these quotes (unix seconds)
+  fI?: number | null; // perps: next payment's interval rate as published (interval_rate)
   h1k?: number | null; // Hyperliquid, $1K
   h100k?: number | null; // Hyperliquid, $100K (null: top 20 levels too thin)
   v: Partial<Record<Venue, number>>; // other venues' funding, annualized
   p24?: Persistence; // how the funding gap behaved over the last 24 h
   d24?: Change; // change over the last 24 h
-  listed?: number; // set when the market was listed during the last 7 days (unix seconds)
+  listed?: number; // set when Omni Tape first saw the market during the last 7 days (unix seconds); Omni publishes no listing date
+  cls?: AssetClass; // asset class, from the rules in classify.ts
+  cs?: ClassSource; // which rule set the class
 }
 
 /**
