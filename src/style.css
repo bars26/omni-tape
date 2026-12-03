@@ -311,3 +311,17 @@ form.calc .chips button.on { color: var(--ink); border-color: var(--omni); }
 .src-table td:first-child { width: 20%; }
 .cmp-table tr.cmp-rehead { display: none; }
 @media (max-width: 560px) { .cmp-table tr.cmp-rehead { display: table-row; } .cmp-table tr.cmp-rehead td { font-size: 11px; font-weight: 600; color: var(--muted); padding-top: 4px; padding-bottom: 4px; } }
+
+/* class tags, new counts, grouped new band */
+.ctag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap; color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.ctag.c-crypto { color: var(--c1); background: color-mix(in srgb, var(--c1) 12%, transparent); }
+.ctag.c-stock { color: var(--c2); background: color-mix(in srgb, var(--c2) 12%, transparent); }
+.ctag.c-etf { color: var(--c3); background: color-mix(in srgb, var(--c3) 12%, transparent); }
+.ctag.c-index { color: var(--c4); background: color-mix(in srgb, var(--c4) 12%, transparent); }
+.ctag.c-commodity { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.ctag.c-fx { color: var(--c5); background: color-mix(in srgb, var(--c5) 12%, transparent); }
+.ctag.c-preipo { color: var(--omni); background: color-mix(in srgb, var(--omni) 12%, transparent); }
+.clsbar .new-n { color: var(--pos); font-size: 12px; }
+.newbar.grouped { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.newgrp { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.newgrp .grp-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 2px; }

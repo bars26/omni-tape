@@ -13,7 +13,7 @@ import { nyText } from "./lib/nytime.ts";
 import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
-import { classify, CLASS_LABEL, isTradfi, SOURCE_LABEL, TRADFI, type AssetClass, type ClassSource } from "./lib/classify.ts";
+import { classify, CLASS_LABEL, CLASSES, isTradfi, SOURCE_LABEL, TRADFI, type AssetClass, type ClassSource } from "./lib/classify.ts";
 import type { Polymarket } from "./lib/polymarket.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type SwapRates, type Venue } from "./lib/types.ts";
 
@@ -198,6 +198,7 @@ const SORTERS: Record<string, (m: MarketRow) => number | string | null> = {
   oi24: (m) => m.d24?.oi ?? null,
   listed: (m) => m.listed ?? null,
   voi: volOi,
+  cls: (m) => `${CLASSES.indexOf(clsOf(m))}`.padStart(2, "0") + m.tk,
   ...Object.fromEntries(VENUES.map((v) => [v, (m: MarketRow) => m.v[v] ?? null])),
 };
 
@@ -205,6 +206,27 @@ const SORTERS: Record<string, (m: MarketRow) => number | string | null> = {
 function clsOf(m: MarketRow): AssetClass {
   return m.cls ?? classify({ tk: m.tk, base: m.base, type: m.type, name: m.name, venues: Object.keys(m.v).length })[0];
 }
+/** The class as a small tag; the title says which rule set it. */
+function classTag(m: MarketRow): string {
+  const c = clsOf(m);
+  const src = m.cs ? SOURCE_LABEL[m.cs] : "rules applied in the browser";
+  return `<span class="ctag c-${c}" title="${esc(src)}">${CLASS_ONE[c]}</span>`;
+}
+const CLASS_ONE: Record<AssetClass, string> = { crypto: "Crypto", stock: "Stock", etf: "ETF", index: "Index", commodity: "Commodity", fx: "FX", preipo: "Pre-IPO", unclassified: "Unclassified" };
+
+/** The filter link for one class, e.g. #/?c=tradfi&sub=stock. */
+function classLink(c: AssetClass, fresh = false): string {
+  const q = new URLSearchParams();
+  if (c === "crypto") q.set("c", "crypto");
+  else if (isTradfi(c)) {
+    q.set("c", "tradfi");
+    q.set("sub", c);
+  }
+  if (fresh) q.set("new", "1");
+  const qs = q.toString();
+  return qs ? `#/?${qs}` : "#/";
+}
+
 function classMatch(st: ListState, m: MarketRow): boolean {
   if (!st.cls || st.cls === "all") return true;
   const c = clsOf(m);
@@ -384,18 +406,22 @@ function classBar(): string {
   // Counts follow the contract type, volume and search filters, so each button says what it would show.
   const base = filtered({ ...list, cls: "all", sub: "", fresh: list.fresh });
   const n = (f: (m: MarketRow) => boolean) => base.filter(f).length;
-  const seg = (k: "all" | "crypto" | "tradfi", label: string, count: number) =>
-    `<button type="button" data-cls="${k}" class="${list.cls === k ? "on" : ""}" aria-pressed="${list.cls === k}">${label} <span class="muted">${count}</span></button>`;
-  const subs = TRADFI.map((c) => [c, n((m) => clsOf(m) === c)] as const).filter(([c, k]) => k > 0 || list.sub === c);
+  // New markets per class, whatever the New filter says, so every button shows where the new listings are.
+  const baseNew = filtered({ ...list, cls: "all", sub: "", fresh: true });
+  const nNew = (f: (m: MarketRow) => boolean) => baseNew.filter(f).length;
+  const newBit = (k: number) => (k ? ` <span class="new-n">· ${k} new</span>` : "");
+  const seg = (k: "all" | "crypto" | "tradfi", label: string, count: number, fresh: number) =>
+    `<button type="button" data-cls="${k}" class="${list.cls === k ? "on" : ""}" aria-pressed="${list.cls === k}">${label} <span class="muted">${count}</span>${list.fresh ? "" : newBit(fresh)}</button>`;
+  const subs = TRADFI.map((c) => [c, n((m) => clsOf(m) === c), nNew((m) => clsOf(m) === c)] as const).filter(([c, k]) => k > 0 || list.sub === c);
   const newCount = filtered({ ...list, fresh: true }).length;
   const unc = all.filter((m) => clsOf(m) === "unclassified").length;
   return `<div class="clsbar" role="group" aria-label="Asset class">
-  ${seg("all", "All", base.length)}${seg("crypto", "Crypto", n((m) => clsOf(m) === "crypto"))}${seg("tradfi", "TradFi", n((m) => isTradfi(clsOf(m))))}
+  ${seg("all", "All", base.length, baseNew.length)}${seg("crypto", "Crypto", n((m) => clsOf(m) === "crypto"), nNew((m) => clsOf(m) === "crypto"))}${seg("tradfi", "TradFi", n((m) => isTradfi(clsOf(m))), nNew((m) => isTradfi(clsOf(m))))}
   <button type="button" data-fresh class="fresh-btn ${list.fresh ? "on" : ""}" aria-pressed="${list.fresh}">New · 7d <span class="muted">${newCount}</span></button>
 </div>
 ${
   list.cls === "tradfi"
-    ? `<div class="clsbar sub" role="group" aria-label="TradFi class"><button type="button" data-sub="" class="${!list.sub ? "on" : ""}">All TradFi</button>${subs.map(([c, k]) => `<button type="button" data-sub="${c}" class="${list.sub === c ? "on" : ""}">${CLASS_LABEL[c]} <span class="muted">${k}</span></button>`).join("")}</div>`
+    ? `<div class="clsbar sub" role="group" aria-label="TradFi class"><button type="button" data-sub="" class="${!list.sub ? "on" : ""}">All TradFi</button>${subs.map(([c, k, f]) => `<button type="button" data-sub="${c}" class="${list.sub === c ? "on" : ""}">${CLASS_LABEL[c]} <span class="muted">${k}</span>${list.fresh ? "" : newBit(f)}</button>`).join("")}</div>`
     : ""
 }${unc && list.cls !== "all" ? `<p class="muted small">${unc} market${unc === 1 ? "" : "s"} could not be classified and ${unc === 1 ? "shows" : "show"} only under All. <a href="#/sources">How classes are set</a></p>` : ""}`;
 }
@@ -413,6 +439,18 @@ function tradfiSummary(rows: MarketRow[]): string {
 </section>`;
 }
 
+/** New listings of the last 7 days, grouped by class; each group label filters the table to it. */
+function newBand(fresh: MarketRow[]): string {
+  if (!fresh.length) return "";
+  const groups = CLASSES.map((c) => [c, fresh.filter((m) => clsOf(m) === c)] as const).filter(([, ms]) => ms.length);
+  return `<div class="newbar grouped"><span class="muted">New on Omni in the last 7 days:</span>${groups
+    .map(
+      ([c, ms]) =>
+        `<span class="newgrp"><a href="${classLink(c, true)}" class="grp-label" title="Show new ${esc(CLASS_LABEL[c])} only">${CLASS_LABEL[c]}</a>${ms.map((m) => `<a href="#/m/${encodeURIComponent(m.tk)}" class="chip-link" title="${esc(m.name)} · first seen on Omni Tape ${when(m.listed!)}">${esc(m.tk)}</a>`).join("")}</span>`,
+    )
+    .join("")}<a href="#/?new=1" class="muted small">all new →</a></div>`;
+}
+
 function viewMarkets(): string {
   readList();
   const rows = filtered(list);
@@ -422,6 +460,7 @@ function viewMarkets(): string {
       const ls = longShare(m);
       return `<tr>
   <td class="mk">${star(m.tk)}<a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a>${newTag(m)}<div class="nm">${esc(m.name)}</div></td>
+  <td>${classTag(m)}</td>
   <td class="num">${price(m.mark)}</td>
   ${chgCell(m.d24?.mark)}
   <td class="num">${usd(m.vol)}</td>
@@ -440,13 +479,14 @@ function viewMarkets(): string {
   return `<div class="mk-page">
 <div class="mk-find">${controls(list, "list")}<a href="#/watch" class="chip-link watch-link">★ Watchlist${watch.size ? ` (${watch.size})` : ""}</a></div>
 <details class="pwrap" id="pwrap" open><summary>Platform charts: TVL, open interest, volume</summary><section class="platform" id="platform"></section></details>
-${fresh.length ? `<div class="newbar"><span class="muted">New on Omni in the last 7 days:</span> ${fresh.map((m) => `<a href="#/m/${encodeURIComponent(m.tk)}" class="chip-link" title="${esc(m.name)} · first seen on Omni Tape ${when(m.listed!)}">${esc(m.tk)}</a>`).join("")} <a href="#/?new=1" class="muted small">filter →</a></div>` : ""}
+${newBand(fresh)}
 ${classBar()}
 ${tradfiSummary(rows)}
 <p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}${list.fresh ? " · new = first seen on Omni Tape in the last 7 days (Omni publishes no listing date)" : ""}</p>
 <div class="table-wrap"><table>
 <thead><tr>
   ${th(list, "tk", "Market", "", "")}
+  ${th(list, "cls", "Class", "Asset class, from Omni's docs or the market's name (see Sources)", "")}
   ${th(list, "mark", "Mark")}
   ${th(list, "chg24", "24 h", "Mark price change over the last 24 hours")}
   ${th(list, "vol", "24h vol")}
@@ -1465,7 +1505,7 @@ function bindList(st: ListState, rerender: () => void) {
       if (st.sort === key) st.dir = st.dir === 1 ? -1 : 1;
       else {
         st.sort = key;
-        st.dir = key === "tk" ? 1 : -1;
+        st.dir = key === "tk" || key === "cls" ? 1 : -1; // names and classes read A→Z first
       }
       commit(false);
     }),
