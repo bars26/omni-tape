@@ -285,7 +285,7 @@ ${p ? `<section class="kpis">
   <div><span>Open interest</span><b>${usd(p.oi)}</b></div>
   <div><span>TVL</span><b>${usd(p.tvl)}</b></div>
   <div><span>Markets</span><b>${p.markets}</b></div>
-  <div><span>History</span><b>${meta ? `${meta.snapshots.toLocaleString()} snapshots` : DASH}</b><small>${meta ? `since ${when(meta.first).slice(0, 10)}` : ""}</small></div>
+  <div><span>History</span><b>${meta ? `${meta.snapshots.toLocaleString("en-US")} snapshots` : DASH}</b><small>${meta ? `since ${when(meta.first).slice(0, 10)}` : ""}</small></div>
 </section>
 <p class="fresh">${fresh}${failed.length ? ` · <span class="warn">no data this round from ${failed.join(", ")}</span>` : ""}</p>` : ""}
 <main>${body}</main>

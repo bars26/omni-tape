@@ -275,7 +275,7 @@ form.calc .chips button.on { color: var(--ink); border-color: var(--omni); }
 .cmp-table { table-layout: fixed; width: 100%; }
 .cmp-table th:first-child, .cmp-table td:first-child { width: 26%; }
 .cmp-table td, .cmp-table th { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
-.cmp-table th small, .cmp-table td small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.35; margin-top: 2px; }
+.cmp-table th small, .cmp-table td small, .week-tradfi th small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.35; margin-top: 2px; }
 .cmp-table td.num, .cmp-table th.num { text-align: right; }
 .cmp-verdict { margin: 10px 0; padding-left: 18px; }
 .cmp-verdict li { margin: 4px 0; }
