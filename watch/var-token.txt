@@ -1,0 +1,17 @@
+> For the complete documentation index, see [llms.txt](https://docs.variational.io/llms.txt). Markdown versions of documentation pages are available by appending `.md` to page URLs; this page is available as [Markdown](https://docs.variational.io/token/usdvar.md). Agents can also search and read this documentation through its [MCP server](https://docs.variational.io/~gitbook/mcp).
+
+# $VAR
+
+{% hint style="info" %}
+The information on this page about the VAR token is provided by and published on behalf of the Variational Foundation or Variational Token Holding Limited, as applicable. The applicable entity is responsible for that information, and MCMC Research Corporation, S.A. is not responsible for the VAR token information on this page.
+{% endhint %}
+
+**The Variational token ($VAR) will be launched in Q4 2026.**
+
+At TGE, $VAR tokens will be split across the following buckets:
+
+* Genesis Distribution \[32%]: Tokens airdropped proportionally to points holdings. 100% of these tokens will be unlocked at TGE.
+* Ecosystem Reserve \[18%]: Tokens reserved by the Variational Foundation for ecosystem growth, allocated at the Foundation's discretion.
+* Team and Investors \[50%]: Tokens reserved for investors and for the current and future team members building Variational. Tokens are locked for 12 months after TGE, unlocking over a minimum of three years. Team members are also subject to individual vesting. The specific breakdown of supply between team and investors will be shared prior to TGE.
+
+We intend to use 100% of revenue directed to the treasury to buy and burn the $VAR token.
