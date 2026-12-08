@@ -11,7 +11,7 @@ export interface WatchSource {
   page: string;
   /** What to check on this site when it changes. */
   hint: string;
-  kind: "text" | "blog-index";
+  kind: "text" | "blog-index" | "page-list";
 }
 
 const DOCS = "https://docs.variational.io";
@@ -28,7 +28,8 @@ export const WATCH_SOURCES: WatchSource[] = [
   doc("points", "Points", "omni/rewards/points", "Weekly points, end date and boosts: DEFAULT_TOTAL_POINTS and the Assumptions text on #/var."),
   doc("fees", "Fees", "omni/trading/fees", "Omni's fee model behind the trade-cost numbers and the calculator."),
   doc("funding", "Funding Rates", "omni/trading/funding-rates", "Funding intervals and sign convention used by the collector and the calculator."),
-  { id: "docs-index", title: "Docs page list (llms.txt)", url: `${DOCS}/llms.txt`, page: `${DOCS}/llms.txt`, hint: "A new or removed docs page, e.g. a claim guide or a tokenomics update.", kind: "text" },
+  // Compared as the set of pages, so a layout change in the file (GitBook nested it on 2026-12-08) is not reported.
+  { id: "docs-pages", title: "Docs page list (llms.txt)", url: `${DOCS}/llms.txt`, page: `${DOCS}/llms.txt`, hint: "A new or removed docs page, or a renamed one, e.g. a claim guide or a tokenomics update.", kind: "page-list" },
   {
     id: "blog-index",
     title: "Variational blog posts",
@@ -39,8 +40,13 @@ export const WATCH_SOURCES: WatchSource[] = [
   },
 ];
 
-/** The text we compare: trimmed lines, or for the blog the sorted list of post links. */
+/** The text we compare: trimmed lines; for the blog the sorted post links; for llms.txt the sorted pages ("url  title"). */
 export function normalize(kind: WatchSource["kind"], raw: string): string {
+  if (kind === "page-list") {
+    const pages = new Map<string, string>();
+    for (const m of raw.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+\.md)\)/g)) pages.set(m[2], m[1].trim());
+    return [...pages].sort(([a], [b]) => a.localeCompare(b)).map(([u, t]) => `${u}  ${t}`).join("\n") + (pages.size ? "\n" : "");
+  }
   if (kind === "blog-index") {
     const posts = new Set([...raw.matchAll(/href="(\/blog\/[a-z0-9-]+)"/gi)].map((m) => `https://www.variational.io${m[1]}`));
     return [...posts].sort().join("\n") + "\n";

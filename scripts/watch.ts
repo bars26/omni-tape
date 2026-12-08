@@ -52,8 +52,8 @@ for (const source of WATCH_SOURCES) {
     console.warn(`watch: ${source.id} failed: ${e}`);
     continue;
   }
-  if (source.kind === "blog-index" && after.trim() === "") {
-    errors[source.id] = "no post links found (page layout changed?)";
+  if (source.kind !== "text" && after.trim() === "") {
+    errors[source.id] = source.kind === "blog-index" ? "no post links found (page layout changed?)" : "no page links found (file layout changed?)";
     continue;
   }
   if (before === null) console.log(`watch: ${source.id} stored for the first time`);

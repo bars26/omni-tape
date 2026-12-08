@@ -39,3 +39,37 @@ describe("watch", () => {
     expect(ids).toEqual(expect.arrayContaining(["var-token", "airdrop-terms", "points", "blog-index"]));
   });
 });
+
+describe("docs page list (llms.txt)", () => {
+  const flat = `# Variational Docs
+
+## Variational Docs
+
+- [Points](https://docs.variational.io/omni/rewards/points.md)
+- [$VAR](https://docs.variational.io/token/usdvar.md)
+`;
+  const nested = `# Variational Docs
+
+## Pages
+
+- [Omni](https://docs.variational.io/omni/llms.txt)
+  - [Rewards](https://docs.variational.io/omni/rewards.md)
+    - [Points](https://docs.variational.io/omni/rewards/points.md)
+- [Token](https://docs.variational.io/token/llms.txt)
+  - [$VAR](https://docs.variational.io/token/usdvar.md)
+`;
+  it("the same pages in a new layout compare equal (GitBook nested the list on 2026-12-08)", () => {
+    const withRewards = flat.replace("- [Points]", "- [Rewards](https://docs.variational.io/omni/rewards.md)\n- [Points]");
+    expect(normalize("page-list", nested)).toBe(normalize("page-list", withRewards));
+  });
+  it("a new, removed or renamed page is a change", () => {
+    const base = normalize("page-list", nested);
+    expect(normalize("page-list", nested + "  - [Claim](https://docs.variational.io/token/claim.md)\n")).not.toBe(base);
+    expect(normalize("page-list", nested.replace("[$VAR]", "[$VAR token]"))).not.toBe(base);
+    expect(normalize("page-list", nested.replace(/.*points\.md\)\n/, ""))).not.toBe(base);
+  });
+  it("section llms.txt links are not pages, and no links gives an empty text", () => {
+    expect(normalize("page-list", nested)).not.toContain("llms.txt");
+    expect(normalize("page-list", "# nothing here\n")).toBe("");
+  });
+});
