@@ -1,0 +1,72 @@
+https://docs.variational.io/api-documentation/authentication.md  Authentication
+https://docs.variational.io/api-documentation/examples.md  Examples
+https://docs.variational.io/api-documentation/examples/go.md  Go
+https://docs.variational.io/api-documentation/examples/python.md  Python
+https://docs.variational.io/api-documentation/examples/rust.md  Rust
+https://docs.variational.io/api-documentation/examples/typescript.md  Typescript
+https://docs.variational.io/api-documentation/overview.md  Overview
+https://docs.variational.io/api-documentation/usage.md  Usage
+https://docs.variational.io/api-specification/account.md  Account
+https://docs.variational.io/api-specification/api-information.md  API Information
+https://docs.variational.io/api-specification/authentication.md  Authentication
+https://docs.variational.io/api-specification/compatibility.md  Compatibility
+https://docs.variational.io/api-specification/data-formats.md  Data formats
+https://docs.variational.io/api-specification/errors-and-retries.md  Errors and retries
+https://docs.variational.io/api-specification/fills.md  Fills
+https://docs.variational.io/api-specification/instruments.md  Instruments
+https://docs.variational.io/api-specification/models.md  Models
+https://docs.variational.io/api-specification/orders.md  Orders
+https://docs.variational.io/api-specification/pagination.md  Pagination
+https://docs.variational.io/api-specification/ticker.md  Ticker
+https://docs.variational.io/getting-started/core-contributors.md  Core Contributors
+https://docs.variational.io/getting-started/official-links.md  Official Links
+https://docs.variational.io/getting-started/readme.md  What Is Variational
+https://docs.variational.io/getting-started/roadmap.md  Roadmap
+https://docs.variational.io/getting-started/why-build-variational.md  Why Build Variational
+https://docs.variational.io/legal/privacy-policy.md  Privacy Policy
+https://docs.variational.io/legal/restricted-persons.md  Restricted Persons
+https://docs.variational.io/legal/terms-of-use.md  Terms of Use
+https://docs.variational.io/more/additional-resources.md  Additional Resources
+https://docs.variational.io/more/getting-help-support.md  Getting Help (Support)
+https://docs.variational.io/more/media-kit.md  Media Kit
+https://docs.variational.io/omni/about-omni.md  About Omni
+https://docs.variational.io/omni/getting-started-with-omni.md  Getting Started with Omni
+https://docs.variational.io/omni/pnl-card-comp.md  Earnings Week PnL Card Competition
+https://docs.variational.io/omni/rewards.md  Rewards
+https://docs.variational.io/omni/rewards/points.md  Points
+https://docs.variational.io/omni/rewards/referrals.md  Referrals
+https://docs.variational.io/omni/the-omni-liquidity-provider-olp.md  The Omni Liquidity Provider (OLP)
+https://docs.variational.io/omni/trader-rewards.md  On-Chain Trader Rewards Campaign
+https://docs.variational.io/omni/trading-competition.md  Trading Competition
+https://docs.variational.io/omni/trading.md  Trading
+https://docs.variational.io/omni/trading/automatic-deleveraging-counterparty-liquidation.md  Automatic Deleveraging / Counterparty Liquidation
+https://docs.variational.io/omni/trading/fees.md  Fees
+https://docs.variational.io/omni/trading/funding-rates.md  Funding Rates
+https://docs.variational.io/omni/trading/leverage.md  Leverage
+https://docs.variational.io/omni/trading/liquidation.md  Liquidation
+https://docs.variational.io/omni/trading/margin.md  Margin
+https://docs.variational.io/omni/trading/mobile-sign-in-via-qr-code.md  Mobile Sign-In via QR Code
+https://docs.variational.io/omni/trading/order-types.md  Order Types
+https://docs.variational.io/omni/trading/pre-ipo-perpetuals.md  Pre-IPO Perpetuals
+https://docs.variational.io/omni/trading/quoted-index-and-mark-prices.md  Quoted, Index, and Mark Prices
+https://docs.variational.io/omni/trading/risk-limits-rate-limits.md  Risk Limits / Rate Limits
+https://docs.variational.io/omni/trading/slippage.md  Slippage
+https://docs.variational.io/omni/trading/swaps.md  Swaps
+https://docs.variational.io/omni/trading/take-profit-and-stop-loss.md  Take Profit and Stop Loss
+https://docs.variational.io/omni/trading/tradfi-perpetuals.md  TradFi Perpetuals
+https://docs.variational.io/pro/about-pro.md  About Pro
+https://docs.variational.io/technical-documentation/api.md  Legacy API
+https://docs.variational.io/technical-documentation/audits.md  Audits
+https://docs.variational.io/technical-documentation/bug-bounties.md  Bug Bounties
+https://docs.variational.io/technical-documentation/mainnet-contracts.md  Mainnet Contracts
+https://docs.variational.io/technical-documentation/partners.md  Partners
+https://docs.variational.io/technical-documentation/trade-and-transfer-history.md  Trade and Transfer History
+https://docs.variational.io/token/airdrop-privacy-policy.md  VAR Airdrop Program Privacy Policy
+https://docs.variational.io/token/airdrop-terms-and-conditions.md  VAR Airdrop Program Terms and Conditions
+https://docs.variational.io/token/usdvar.md  $VAR
+https://docs.variational.io/variational-protocol/key-concepts.md  Key Concepts
+https://docs.variational.io/variational-protocol/key-concepts/p2p-trading-protocol-vs-dex.md  P2P Trading Protocol vs DEX
+https://docs.variational.io/variational-protocol/key-concepts/settlement-pools.md  Settlement Pools
+https://docs.variational.io/variational-protocol/key-concepts/trading-via-rfq.md  Trading via RFQ
+https://docs.variational.io/variational-protocol/key-concepts/variational-oracle.md  Variational Oracle
+https://docs.variational.io/variational-protocol/overview.md  Overview
