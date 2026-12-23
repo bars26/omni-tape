@@ -10,11 +10,15 @@ import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
 import { byHour, legEstimate, pairEstimate, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
 import { compare, costPart, hoursText as sessionHours, livePairs, MATCH_LABEL, NOT_PAIRED, pairByKey, pairOf, PAIRS, payText, perpLeg, swapLeg, type Comparison, type CostPart, type Leg, type PairDef } from "./lib/compare.ts";
 import { highlights, HL_MIN_VOL, type Highlight } from "./lib/highlights.ts";
+import { inject, pageview } from "@vercel/analytics";
+import { sharePath, shareText } from "./lib/card.ts";
+import { pageName } from "./lib/visits.ts";
 import { sparkPath, type Sparks } from "./lib/spark.ts";
 import { heatColor, HEAT_FULL, squarify } from "./lib/treemap.ts";
 import { withoutPartial } from "./lib/partial.ts";
 import { nyText } from "./lib/nytime.ts";
 import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
+import { COUNTED_POINTS, dayLabel, DROPS_END, dropsUntil, SERIES_B, TGE_MAX, totalAt, validTge, WEEKLY_POINTS } from "./lib/airdrop.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
 import { classify, CLASS_LABEL, CLASSES, isTradfi, SOURCE_LABEL, TRADFI, type AssetClass, type ClassSource } from "./lib/classify.ts";
@@ -953,6 +957,8 @@ function viewAbout(): string {
 <li>Trade cost: Omni's quotes are indicative, not firm. Hyperliquid shows only 20 price levels at full precision; when that cannot fill $100K the cost is read from its grouped book, whose prices are rounded away from mid, so it can overstate the cost slightly but never understate it. "Thin" means even the grouped book could not fill the size. Fees are base tier (Hyperliquid 4.5 bps taker) and standard account (Lighter 0).</li>
 <li>Unofficial and unaffiliated. Not trading advice.</li>
 </ul>
+<h2>Visit counts</h2>
+<p>To see which pages are used, the site counts page views with <a href="https://vercel.com/docs/analytics/privacy-policy" target="_blank" rel="noopener">Vercel Web Analytics</a>: no cookies, and only the page's name (for example <code>/var</code> or <code>/m/BTC-PERP</code>), the referring site, country and device type. The points, volumes and filters in your link are never sent, and the watchlist stays in your browser.</p>
 </article>`;
 }
 
@@ -963,11 +969,15 @@ function comparePairLink(tk: string): string {
   return ` · <a href="${compareLink(p.key, "long", 10_000, 24, "h")}">Compare perp &amp; swap: ${esc(p.perp)} vs ${esc(p.swap)} →</a>`;
 }
 
+/** A market's address for posts: it has its own card, then opens #/m/<ticker>. */
+const shareLink = (tk: string) => `${location.origin}${sharePath(tk, snap?.t ?? 0)}`;
+
 async function viewMarket(tk: string): Promise<void> {
   const m = snap?.markets.find((x) => x.tk === tk);
   app.innerHTML = shell(
     "",
     `<div class="lede"><a href="#/" class="back">← Markets</a><h1>${m ? star(tk) : ""}${esc(tk)}</h1><p class="muted">${m ? esc(m.name) : "Not in the latest snapshot."}</p></div>
+${m ? `<p class="share-row"><a class="link" id="m-x" target="_blank" rel="noopener" href="https://x.com/intent/post?text=${encodeURIComponent(shareText(m))}&url=${encodeURIComponent(shareLink(tk))}">Share on X</a><button type="button" class="link" id="m-copy">Copy link</button><span class="muted">posts with a picture of these numbers</span></p>` : ""}
 ${m ? `<section class="kpis small">
   <div><span>Mark</span><b>${price(m.mark)}</b></div>
   <div><span>24h volume</span><b>${usd(m.vol)}</b></div>
@@ -986,6 +996,18 @@ ${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a 
 <div id="c-f"></div><section class="chart" id="live-cost"><div class="chart-head"><h3>Cost to trade now</h3><button class="link" id="live-refresh">Refresh</button></div><p class="muted empty">Loading order books…</p></section><div id="c-c"></div><div id="c-hour"></div><div id="c-oi"></div><div id="c-p"></div><div id="c-v"></div>`,
   );
   bindShell();
+  document.getElementById("m-copy")?.addEventListener("click", (ev) => {
+    const b = ev.currentTarget as HTMLButtonElement;
+    const url = shareLink(tk);
+    const done = () => {
+      b.textContent = "Link copied";
+      setTimeout(() => (b.textContent = "Copy link"), 2500);
+    };
+    // Without clipboard access, show the link so it can be copied by hand.
+    const byHand = () => b.replaceWith(Object.assign(document.createElement("input"), { readOnly: true, value: url, className: "copy-hand" }));
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(done, byHand);
+    else byHand();
+  });
   if (m) liveCost(m);
   let rows: HistRow[] = [];
   try {
@@ -1954,8 +1976,10 @@ ${regBox()}
 <form class="calc" id="drop-form" onsubmit="return false">
   <label>Your points${num("pts", st.points)}${err("pts")}</label>
   <label>Target (USD, optional)${num("target", st.target || null, 'placeholder="e.g. 5000"')}${err("target")}</label>
-  <label>Estimated total points at TGE${num("total", st.total)}<small class="muted" id="total-kind"></small>${err("total")}</label>
+  <label>Total points at TGE${num("total", st.total)}<small class="muted" id="total-kind"></small>${err("total")}</label>
+  <label>TGE date<input type="date" data-d="tge" id="tge-date" min="${new Date().toISOString().slice(0, 10)}" max="${TGE_MAX}" value="${esc(st.tge ?? (Date.now() < Date.parse(DROPS_END) + 86_400_000 ? DROPS_END : ""))}"><small class="muted" id="tge-hint"></small>${err("tge")}</label>
   <label>Airdrop share (%)${num("share", Number.isFinite(st.share) ? +(st.share * 100).toPrecision(15) : null)}${err("share")}</label>
+  <label class="tge-cont" id="tge-cont" hidden><input type="checkbox" data-d="cont" ${st.cont ? "checked" : ""}><span>Weekly drops go on after 2026, until this TGE date<small class="muted">Variational's <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a> end them by 31 December 2026; its <a href="https://www.variational.io/blog/var-tokenomics-and-tge-timing" target="_blank" rel="noopener">TGE post</a> says they run until TGE. It has not said what happens if TGE slips.</small></span></label>
 </form>
 <details class="note total-meaning"><summary>Which "total points"?</summary><ul class="drop-notes">
 <li><b>Estimated total points at TGE</b> (the default, ${totalLabel(DEFAULT_TOTAL_POINTS)}): every point expected to exist when the airdrop is split, our estimate (see Assumptions). This is the number the formula needs.</li>
@@ -1967,6 +1991,7 @@ ${regBox()}
   <input type="range" id="drop-slider" min="0" max="1000" step="1" value="${sliderFromFdv(st.fdv)}" aria-label="FDV">
   <div class="drop-chips">${SCENARIOS.map((f) => `<button type="button" data-fdv="${f}">${fdvLabel(f)}</button>`).join("")}</div>
   ${err("fdv")}
+  <p class="pm-line"><b>Last funding round</b> · <a href="https://www.variational.io/blog/series-b" target="_blank" rel="noopener">Variational, 18 November 2026</a>: $110M raised at a <b>${fdvLabel(SERIES_B)}</b> valuation <button type="button" class="use" data-pmfdv="${SERIES_B}">Use ${fdvLabel(SERIES_B)}</button><br><small class="muted">What investors paid for a share of the company, not a price for VAR; a token can open above or below it.</small></p>
   <div id="pm-box">${pmBox()}</div>
 </section>
 <div id="drop-out"></div>
@@ -1983,11 +2008,11 @@ ${regBox()}
 <li><b>Airdrop share 32% (official):</b> the genesis distribution in <a href="${VAR_ANNOUNCEMENT}" target="_blank" rel="noopener">Variational's 24 September 2026 VAR announcement</a> and the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">$VAR token page</a>, proportional to points and fully unlocked at TGE. The airdrop terms let Variational add lock-ups later. Total supply is not public, so the math uses FDV directly.</li>
 <li><b>Supply at TGE (official split):</b> the <a href="${VAR_TOKEN_DOC}" target="_blank" rel="noopener">token page</a> gives 32% genesis airdrop, 18% ecosystem reserve (released at the Foundation's discretion) and 50% team and investors (locked 12 months after TGE, then unlocking over at least three years). The airdrop share you enter drives the per-point value and your estimate. The day-one market cap is shown only with the official 32% airdrop, as a conditional example: 32% of supply trading (the airdrop alone) to 50% (the airdrop plus the whole 18% reserve). With any other share the day-one circulating supply is left unspecified. The token page also says treasury revenue will buy back and burn VAR.</li>
 <li><b>Weekly points (official):</b> the same announcement says 150,000 points are distributed each week until TGE, which is set for Q4 2026. The <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a> add that drops land every Friday at 00:00 UTC and end no later than the end of Q4 2026.</li>
-<li><b>Estimated total ${pointsLabel(DEFAULT_TOTAL_POINTS)} (our estimate, not official):</b> starts from "at least 10.2 million points" after the 13 November 2026 distribution, as counted by <a href="https://beincrypto.com/variational-airdrop-point-worth-after-raise/" target="_blank" rel="noopener">BeInCrypto (19 Nov 2026)</a> from the 3M retroactive points plus 150K each Friday. Adding the official 150K for the six Fridays left in 2026 (20 Nov – 25 Dec) gives ~11.1M. An earlier TGE means fewer points and more per point. The separate <a href="https://docs.variational.io/omni/trader-rewards" target="_blank" rel="noopener">trader rewards campaign</a> (from 12 August 2026, capped at 150,000 campaign points) is not counted here; if its points come on top of the weekly drops, the real total is higher. Change it if you have a better number.</li>
+<li><b>Estimated total ${pointsLabel(DEFAULT_TOTAL_POINTS)} (our estimate, not official):</b> starts from "at least 10.2 million points" after the 13 November 2026 distribution, as counted by <a href="https://beincrypto.com/variational-airdrop-point-worth-after-raise/" target="_blank" rel="noopener">BeInCrypto (19 Nov 2026)</a> from the 3M retroactive points plus 150K each Friday. Adding the official 150K for the six Fridays left in 2026 (20 Nov – 25 Dec) gives ~11.1M. An earlier TGE means fewer points and more per point. If TGE moves into 2027, the docs' end date still stops the drops with 2026, so the total stays at 11.1M; tick "Weekly drops go on" to add 150K for each further Friday instead. The separate <a href="https://docs.variational.io/omni/trader-rewards" target="_blank" rel="noopener">trader rewards campaign</a> (from 12 August 2026, capped at 150,000 campaign points) is not counted here; if its points come on top of the weekly drops, the real total is higher. Change it if you have a better number.</li>
 <li><b>Minimum balance and registration (official):</b> the announcement says an account needs at least ${MIN_POINTS} point to sign the VAR terms and claim the genesis airdrop; below that the page shows no personal estimate. The estimate assumes your wallet registers by the deadline above; points are not an entitlement, and Variational may adjust them or the allocation.</li>
 <li><b>Boosts and referrals (official, <a href="https://docs.variational.io/omni/rewards/points" target="_blank" rel="noopener">points docs</a>):</b> pre-launch traders earn 10% more points, reward tiers add 0–5%, and a referrer earns 1 point for every 10 points their referrals earn. Enter your balance as shown in the app; these are already in it.</li>
 <li><b>Benchmarks:</b> daily UTC closes, scanned from each token's launch through ${BENCH_SCANNED_THROUGH}, from <a href="https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint" target="_blank" rel="noopener">Hyperliquid's candle API</a> (HYPE/USDC spot) and <a href="https://apidocs.lighter.xyz/" target="_blank" rel="noopener">Lighter's candle API</a> (LIT/USDC spot). CoinGecko lists intraday extremes outside these (HYPE $3.81 low on launch day, LIT $7.86 in its first minutes), which were thin. Market cap uses <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>'s circulating supply for that day (HYPE ~222M at its peak, LIT 250M); CoinGecko's free history starts 365 days back, so HYPE's 2024 rows show none.</li>
-<li>Any sybil filtering or later rule changes (Variational reserves the right to modify points) change the real numbers. This page keeps nothing: your inputs live only in the link.</li>
+<li>Any sybil filtering or later rule changes (Variational reserves the right to modify points) change the real numbers. This page keeps nothing: your inputs live only in the link, and the <a href="#/about">visit count</a> never sees them.</li>
 </ul></section>`;
 }
 
@@ -2002,7 +2027,7 @@ function dropOut(st: DropState, errs: DropErrors): string {
   const flt = tgeFloat(st.share);
   const cards = `<section class="drop-result" aria-label="Estimate">
 <p class="drop-assume"><b>Scenario, not a forecast:</b> ${esc(dropAssumption(st))}.</p>
-<div class="drop-used"><span>FDV <b>${fdvLabel(st.fdv)}</b></span><span>Airdrop share <b>${sharePctLabel(st.share)}</b></span><span>Total points <b>${totalLabel(st.total)}</b> <small>${totalKind(st.total) === "estimate" ? "estimated at TGE" : "your custom total"}</small></span></div>
+<div class="drop-used"><span>FDV <b>${fdvLabel(st.fdv)}</b></span><span>Airdrop share <b>${sharePctLabel(st.share)}</b></span><span>Total points <b>${totalLabel(st.total)}</b> <small>${totalKind(st.total, st.tge, st.cont) === "estimate" ? "estimated at TGE" : "your custom total"}</small></span></div>
 <p class="drop-formula"><span class="muted">Your points ÷ total points × FDV × airdrop share</span><br><code>${esc(formulaText(st))}</code><br><small class="muted">The airdrop is a fixed slice of the FDV shared by every point, so a larger total leaves less per point: double the total and the estimate halves.</small></p>
 <div class="kpis drop-kpis">
   <div><span>One point at ${fdvLabel(st.fdv)}</span><b>${perPtText(per)}</b><small>estimate</small></div>
@@ -2080,7 +2105,7 @@ function costOut(st: DropState, errs: DropErrors, live: number | null): string {
 /** The exact text Share on X posts; same labels as the cards. */
 /** The one assumption behind every dollar figure, worded the same on the card and in the X text. */
 function dropAssumption(st: DropState): string {
-  return `${fdvLabel(st.fdv)} FDV, the ${sharePctLabel(st.share)} airdrop split in proportion to points among ${totalPhrase(st.total)}`;
+  return `${fdvLabel(st.fdv)} FDV, the ${sharePctLabel(st.share)} airdrop split in proportion to points among ${totalPhrase(st.total, st.tge, st.cont)}`;
 }
 
 function dropTweet(st: DropState): string {
@@ -2101,6 +2126,8 @@ function bindDrop() {
   let st = readDrop(location.hash.split("?")[1] ?? "");
   // One link for the address bar, Copy link and Share on X.
   const link = () => `${location.origin}/#/var?${writeDrop(st)}`;
+  const tgeInput = document.getElementById("tge-date") as HTMLInputElement;
+  const totalInput = document.querySelector<HTMLInputElement>('[data-d="total"]')!;
   const paint = () => {
     if (!document.body.contains(out)) return; // the reader has left the page
     const live = typicalOmniBps(); // null until market data arrives (or if it never does)
@@ -2112,7 +2139,16 @@ function bindDrop() {
     document.querySelector<HTMLElement>(".drop-share")!.hidden = !ok;
     if (ok) history.replaceState(null, "", `#/var?${writeDrop(st)}`);
     document.getElementById("drop-fdv-val")!.textContent = fdvLabel(st.fdv);
-    document.getElementById("total-kind")!.textContent = Number.isFinite(st.total) ? (totalKind(st.total) === "estimate" ? "Our estimate (see Assumptions)" : "Your custom total") : "";
+    document.getElementById("total-kind")!.textContent = Number.isFinite(st.total) ? (totalKind(st.total, st.tge, st.cont) === "estimate" ? "Our estimate (see Assumptions)" : "Your custom total") : "";
+    const late = Boolean(st.tge && validTge(st.tge) && st.tge > DROPS_END);
+    document.getElementById("tge-cont")!.hidden = !late;
+    const day = st.tge ?? tgeInput.value;
+    const n = validTge(day) ? dropsUntil(day, st.cont) : NaN;
+    document.getElementById("tge-hint")!.textContent = !Number.isFinite(n)
+      ? ""
+      : totalKind(st.total, st.tge, st.cont) === "custom"
+        ? "Not used: you typed your own total. Pick a date to go back to the estimate."
+        : `${totalLabel(COUNTED_POINTS)} counted on 13 Nov + ${n} weekly ${n === 1 ? "drop" : "drops"} of ${(WEEKLY_POINTS / 1000).toFixed(0)}K${late && !st.cont ? ", none after 2026" : ""}`;
     const pb = document.getElementById("pm-box");
     if (pb && pmData && !pb.childElementCount) pb.innerHTML = pmBox();
     document.getElementById("drop-fdv-hint")!.textContent = st.fdv > FDV_MAX ? "from the table, above the slider's range" : "";
@@ -2135,10 +2171,27 @@ function bindDrop() {
     const el = ev.target as HTMLInputElement;
     const k = el.dataset.d as DropField | undefined;
     if (!k) return;
+    if (el.dataset.d === "tge" || el.dataset.d === "cont") {
+      if (el.dataset.d === "cont") st.cont = el.checked;
+      else st.tge = el.value || null;
+      if (!st.tge || st.tge <= DROPS_END) {
+        st.cont = false;
+        document.querySelector<HTMLInputElement>('[data-d="cont"]')!.checked = false;
+      }
+      if (!st.tge || validTge(st.tge)) {
+        st.total = st.tge ? totalAt(st.tge, st.cont) : DEFAULT_TOTAL_POINTS;
+        totalInput.value = String(st.total);
+      }
+      return paint();
+    }
     // Keep what was typed, even when wrong, so the page can say what is wrong with it.
     const v = parseNum(el.value);
     if (k === "pts") st.points = v ?? NaN;
-    else if (k === "total") st.total = v ?? NaN;
+    else if (k === "total") {
+      st.total = v ?? NaN; // the reader's own total no longer follows a date
+      st.tge = null;
+      st.cont = false;
+    }
     else if (k === "share") st.share = v === null ? NaN : v / 100;
     else if (k === "target") st.target = v ?? 0;
     else if (k === "vol") st.vol = v ?? 0;
@@ -2155,7 +2208,7 @@ function bindDrop() {
   };
   slider.addEventListener("input", () => setFdv(fdvFromSlider(Number(slider.value))));
   document.querySelectorAll<HTMLButtonElement>("[data-fdv]").forEach((b) => b.addEventListener("click", () => setFdv(Number(b.dataset.fdv))));
-  document.getElementById("pm-box")?.addEventListener("click", (ev) => {
+  document.querySelector(".drop-fdv")?.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-pmfdv]");
     if (b) setFdv(Number(b.dataset.pmfdv));
   });
@@ -2195,7 +2248,21 @@ let jumpToList = false;
 const showList = () => document.querySelector(".clsbar")?.scrollIntoView({ block: "start" });
 const onVarPage = () => /^#\/?var(\?|$)/.test(location.hash);
 
+/** Counts a page once per visit to it; filters and typed numbers are not new pages. */
+let counted = "";
+function countView() {
+  const p = pageName(location.hash);
+  if (!import.meta.env.PROD || p === counted) return;
+  counted = p;
+  pageview({ route: p.startsWith("/m/") ? "/m/[market]" : p, path: p });
+}
+if (import.meta.env.PROD) {
+  // Whatever the script reads from the address bar is replaced by the bare page name.
+  inject({ disableAutoTrack: true, beforeSend: (e) => ({ ...e, url: `${location.origin}${pageName(location.hash)}` }) });
+}
+
 async function route() {
+  countView();
   const h = location.hash.replace(/^#\/?/, "");
   if (!onVarPage()) dropRefresh = null;
   if (!snap && dataLoading && !onVarPage()) {

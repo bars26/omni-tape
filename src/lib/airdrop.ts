@@ -8,6 +8,14 @@
 // At least 10.2M after the 13 Nov 2026 drop (BeInCrypto, 19 Nov 2026), plus the
 // official 150K on each of the six Fridays left in 2026 (20 Nov - 25 Dec).
 export const DEFAULT_TOTAL_POINTS = 11_100_000;
+export const COUNTED_POINTS = 10_200_000; // after the drop of COUNTED_AT, the count above
+export const COUNTED_AT = "2026-11-13";
+export const WEEKLY_POINTS = 150_000;
+/** The points docs end the weekly drops "no later than the end of Q4 2026". */
+export const DROPS_END = "2026-12-31";
+export const TGE_MAX = "2028-12-31";
+/** Variational's Series B, announced 18 Nov 2026: a company valuation, not a token FDV. */
+export const SERIES_B = 1.5e9;
 export const DEFAULT_SHARE = 0.32; // genesis distribution, per Variational's docs
 export const DEFAULT_POINTS = 1000; // example balance when a link gives none
 export const DEFAULT_FDV = 1e9;
@@ -57,6 +65,37 @@ export function costPerPoint(volume: number, costBps: number, points: number): n
 export function breakEvenFdv(cpp: number, totalPoints: number, share = DEFAULT_SHARE): number {
   if (!(cpp >= 0) || !(totalPoints > 0) || !(share > 0)) return NaN;
   return (cpp * totalPoints) / share;
+}
+
+// ---------- TGE date -> total points ----------
+
+const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
+
+/** A real calendar day written YYYY-MM-DD, inside the range the estimate covers. */
+export function validTge(d: string): boolean {
+  if (!/^\d{4}-\d\d-\d\d$/.test(d)) return false;
+  const t = dayMs(d);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d && d >= COUNTED_AT && d <= TGE_MAX;
+}
+
+/**
+ * Weekly drops (Fridays, 00:00 UTC) after the counted total, up to and including
+ * the TGE day. Variational's docs end them with 2026; its announcement says "until
+ * TGE". So a later TGE adds nothing unless `cont` says the drops go on.
+ */
+export function dropsUntil(tge: string, cont = false): number {
+  if (!validTge(tge)) return NaN;
+  const end = !cont && tge > DROPS_END ? DROPS_END : tge;
+  return Math.floor((dayMs(end) - dayMs(COUNTED_AT)) / (7 * 86_400_000)); // COUNTED_AT is itself a Friday
+}
+
+export function totalAt(tge: string, cont = false): number {
+  return COUNTED_POINTS + WEEKLY_POINTS * dropsUntil(tge, cont);
+}
+
+/** "2027-01-29" -> "29 Jan 2027" */
+export function dayLabel(d: string): string {
+  return new Date(dayMs(d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 // ---------- slider ----------
@@ -130,9 +169,11 @@ export interface DropState {
   vol: number; // your Omni volume, 0 = none
   cbps: number | null; // one-way cost the user typed; null = use the automatic one, 0 = free
   abps: number | null; // automatic cost pinned when the scenario was first computed or shared
+  tge?: string | null; // TGE day the total was worked out for; null = none chosen
+  cont?: boolean; // weekly drops go on after 2026, until that day
 }
 
-const FIELDS = ["pts", "total", "share", "fdv", "target", "vol", "cbps"] as const;
+const FIELDS = ["pts", "total", "share", "fdv", "target", "vol", "cbps", "tge"] as const;
 export type DropField = (typeof FIELDS)[number];
 export type DropErrors = Partial<Record<DropField, string>>;
 
@@ -154,15 +195,18 @@ export function readDrop(query: string): DropState {
   const val = (k: string, d: number) => (q.has(k) ? (parseNum(q.get(k)) ?? NaN) : d);
   const shareRaw = q.has("share") ? (parseNum(q.get("share")) ?? NaN) : null;
   const abps = parseNum(q.get("abps"));
+  const tge = q.get("tge") || null;
   return {
     points: val("pts", DEFAULT_POINTS),
-    total: val("total", DEFAULT_TOTAL_POINTS),
+    total: val("total", tge && validTge(tge) ? totalAt(tge, q.get("cont") === "1") : DEFAULT_TOTAL_POINTS),
     share: shareRaw === null ? DEFAULT_SHARE : shareRaw / 100,
     fdv: val("fdv", DEFAULT_FDV),
     target: parseNum(q.get("target")) ?? 0, // optional fields: blank means none
     vol: parseNum(q.get("vol")) ?? 0,
     cbps: parseNum(q.get("cbps")),
     abps: abps !== null && abps >= 0 && abps <= MAX_BPS ? abps : null,
+    tge,
+    cont: q.get("cont") === "1",
   };
 }
 
@@ -173,6 +217,8 @@ export function writeDrop(st: DropState): string {
   if (st.vol !== 0) q.set("vol", String(st.vol));
   if (st.cbps !== null) q.set("cbps", String(st.cbps));
   else if (st.vol > 0 && st.abps !== null) q.set("abps", String(st.abps));
+  if (st.tge) q.set("tge", st.tge);
+  if (st.tge && st.cont) q.set("cont", "1");
   return q.toString();
 }
 
@@ -197,6 +243,7 @@ export function dropErrors(st: DropState): DropErrors {
   if (!(st.share > 0) || st.share > 1) e.share = "Airdrop share must be above 0 and at most 100%";
   else if (decimalsOf(pctNumber(st.share)) > MAX_DECIMALS) e.share = TOO_PRECISE;
   if (!(st.fdv >= FDV_MIN) || st.fdv > FDV_LINK_MAX) e.fdv = `FDV must be between ${fdvLabel(FDV_MIN)} and ${fdvLabel(FDV_LINK_MAX)}`;
+  if (st.tge && !validTge(st.tge)) e.tge = `Pick a date from ${dayLabel(COUNTED_AT)} to ${dayLabel(TGE_MAX)}`;
   if (!(st.target >= 0)) e.target = "Target cannot be negative";
   if (!(st.vol >= 0)) e.vol = "Volume cannot be negative";
   if (st.cbps !== null && !(st.cbps >= 0 && st.cbps <= MAX_BPS)) e.cbps = `Cost per fill must be between 0 and ${MAX_BPS} bps`;
@@ -325,11 +372,13 @@ export const FLOAT_UNSPECIFIED = "Day-one circulating supply is unspecified in t
 // - a custom total: whatever the reader types.
 
 export type TotalKind = "estimate" | "custom";
-export function totalKind(total: number): TotalKind {
-  return total === DEFAULT_TOTAL_POINTS ? "estimate" : "custom";
+export function totalKind(total: number, tge?: string | null, cont?: boolean): TotalKind {
+  return total === (tge && validTge(tge) ? totalAt(tge, cont) : DEFAULT_TOTAL_POINTS) ? "estimate" : "custom";
 }
-export function totalPhrase(total: number): string {
-  return totalKind(total) === "estimate" ? `an estimated ${totalLabel(total)} total points at TGE` : `a custom total of ${totalLabel(total)} points`;
+export function totalPhrase(total: number, tge?: string | null, cont?: boolean): string {
+  if (totalKind(total, tge, cont) === "custom") return `a custom total of ${totalLabel(total)} points`;
+  const on = tge && validTge(tge) ? ` on ${dayLabel(tge)}${cont && tge > DROPS_END ? ", weekly drops continuing" : ""}` : "";
+  return `an estimated ${totalLabel(total)} total points at TGE${on}`;
 }
 
 /** The arithmetic behind "Your drop", with the reader's numbers: "1,000 ÷ 11,100,000 × $1,000,000,000 × 32% = $28,828.83". */

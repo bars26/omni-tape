@@ -1,5 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "functions": {
+    "api/card.ts": { "includeFiles": "{api/_fonts/*.ttf,node_modules/@resvg/resvg-wasm/index_bg.wasm}" }
+  },
+  "rewrites": [{ "source": "/s/:tk", "destination": "/api/share?tk=:tk" }]
 }

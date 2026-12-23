@@ -308,7 +308,6 @@ form.calc .chips button.on { color: var(--ink); border-color: var(--omni); }
 .total-meaning { margin: -6px 0 12px; }
 .total-meaning summary { cursor: pointer; color: var(--muted); }
 .pm-line { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
-.pm-line .use { margin-left: 4px; }
 
 /* data & sources */
 .prose.wide { max-width: 980px; }
@@ -411,3 +410,18 @@ button.lg[aria-pressed="false"] { text-decoration: line-through; opacity: 0.55; 
 .heat-key i { width: 140px; height: 8px; border-radius: 4px; }
 .mc-k { color: var(--muted); font-size: 12px; }
 @media (min-width: 761px) { .platform { min-height: 156px; } } /* room for the charts while they load */
+
+/* market page: share */
+.share-row { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0 0 10px; font-size: 12px; }
+.share-row .link { font-size: 13px; }
+.copy-hand { font: inherit; width: 260px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+
+/* VAR: TGE date */
+form.calc label.tge-cont { grid-column: 1 / -1; display: flex; flex-direction: row; gap: 9px; align-items: flex-start; }
+form.calc label.tge-cont[hidden] { display: none; }
+form.calc label.tge-cont input { width: auto; margin-top: 3px; }
+form.calc label.tge-cont small { display: block; }
+#drop-form { align-items: start; }
+@media (min-width: 761px) { #drop-form { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.pm-line .use { font: inherit; font-size: 12px; color: var(--omni); background: none; border: 1px solid color-mix(in srgb, var(--omni) 40%, var(--line)); border-radius: 999px; padding: 1px 9px; margin-left: 4px; cursor: pointer; white-space: nowrap; }
+.pm-line .use:hover { background: color-mix(in srgb, var(--omni) 10%, transparent); }
