@@ -37,9 +37,10 @@ export function shareText(m: MarketRow): string {
     return r ? `${head}, funding long ${apr(r.al)} / short ${apr(r.as)} a year.` : `${head}.`;
   }
   const med = venueMedian(m.v);
-  return `${head}, funding ${apr(m.fNext)} a year${med === null ? "" : ` vs ${apr(med)} median elsewhere`}.`;
+  return `${head}, funding ${apr(m.fNext)} a year${med === null ? "" : apr(med) === apr(m.fNext) ? ", same as the median elsewhere" : ` vs ${apr(med)} median elsewhere`}.`;
 }
 
+/** The bottom left stays empty: X lays the link's title over it. */
 export function cardSvg(m: MarketRow, spark: Spark | null, t: number): string {
   const oi = m.oiL === null && m.oiS === null ? null : (m.oiL ?? 0) + (m.oiS ?? 0);
   const med = venueMedian(m.v);
@@ -57,7 +58,7 @@ export function cardSvg(m: MarketRow, spark: Spark | null, t: number): string {
   // The bundled font has Latin letters only, so a name it cannot draw is left out.
   const plain = m.name.replace(/[\u200b-\u200f\ufeff]/g, "").replace(/^Swap on /, "");
   const name = /^[\x20-\x7e\u00a0-\u024f]+$/.test(plain) ? plain : "";
-  const tkSize = Math.min(76, 760 / (m.tk.length * 0.66));
+  const tkSize = Math.min(76, 780 / (m.tk.length * 0.72));
   const px = price(m.mark);
   const days = spark ? (spark.d >= 6.5 ? "7 days" : `${Math.max(1, Math.round(spark.d))} d`) : "";
   const line = spark
@@ -79,7 +80,7 @@ export function cardSvg(m: MarketRow, spark: Spark | null, t: number): string {
 ${line}
 <rect x="60" y="414" width="1080" height="1" fill="#2c2e38"/>
 ${stats}
-<text x="60" y="598" font-size="22" font-weight="700" fill="${INK}">omni-tape.vercel.app</text>
+<text x="1140" y="74" text-anchor="end" font-size="24" font-weight="700" fill="${INK}">omni-tape.vercel.app</text>
 <text x="1140" y="598" text-anchor="end" font-size="20" fill="${SOFT}">${when(t)} · unofficial, not trading advice</text>
 </svg>`;
 }

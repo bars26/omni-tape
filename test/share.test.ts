@@ -12,6 +12,7 @@ const m = {
 describe("share card", () => {
   it("says the numbers and escapes what comes from outside", () => {
     expect(shareText(m)).toBe("BTC-PERP on Variational Omni: 47,091.55 (+5.36% in 24 h), $466.00M 24h volume, funding 10.95% a year vs 9.00% median elsewhere.");
+    expect(shareText({ ...m, v: { hl: 0.1095 } })).toContain("funding 10.95% a year, same as the median elsewhere.");
     const bad = { ...m, name: '<script>x</script>"' };
     expect(cardSvg(bad, null, 1_798_008_387)).not.toContain("<script");
     expect(sharePage("https://x.test", { ...m, tk: 'A"><img>' }, 1)).not.toContain("<img>");
