@@ -17,12 +17,11 @@ import { sparkPath, type Sparks } from "./lib/spark.ts";
 import { heatColor, HEAT_FULL, squarify } from "./lib/treemap.ts";
 import { withoutPartial } from "./lib/partial.ts";
 import { nyText } from "./lib/nytime.ts";
-import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
+import { formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
 import { COUNTED_POINTS, dayLabel, DROPS_END, dropsUntil, SERIES_B, TGE_MAX, totalAt, validTge, WEEKLY_POINTS } from "./lib/airdrop.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
 import { venueMedian } from "./lib/snapshot.ts";
 import { classify, CLASS_LABEL, CLASSES, isTradfi, SOURCE_LABEL, TRADFI, type AssetClass, type ClassSource } from "./lib/classify.ts";
-import type { Polymarket } from "./lib/polymarket.ts";
 import { VENUE_LABEL, VENUES, type MarketRow, type Snapshot, type SwapRates, type Venue } from "./lib/types.ts";
 
 const REPO = "bars26/omni-tape";
@@ -76,7 +75,6 @@ const app = document.getElementById("app")!;
 let snap: Snapshot | null = null;
 let loadError: string | null = null; // why latest.json failed, if it did
 let dataLoading = true; // latest.json still on its way
-let pmData: Polymarket | null = null; // Polymarket's VAR markets, read by the collector
 let dropRefresh: (() => void) | null = null; // repaints the VAR page when market data arrives
 let meta: { first: number; last: number; snapshots: number } | null = null;
 
@@ -930,9 +928,9 @@ ${row("New · 7d", "Omni Tape's own archive (" + raw("listings.json") + ")", "Om
 <h2>Weekly</h2>
 <p>The TradFi cost check takes every 15-minute snapshot of the week in which both XAU-PERP and XAU-SWAP had quotes and the swap's next rate, and the swap was open at entry and 24 hours later, and prices a 24 h long with what was known at that moment. It reports medians, the count and the time range. Swap rates are recorded from 2 Dec 2026. Omni's share of on-chain perp volume adds each venue's own 24h figure: Omni stats, Hyperliquid <code>metaAndAssetCtxs</code> (main dex), Lighter <code>orderBookDetails</code>, dYdX indexer; Binance and Bybit are left out. Files: ${raw("digest/latest.json")} and one per ISO week, ${raw("volumes.json")}.</p>
 <h2>VAR page</h2>
-<p>Your drop = your points ÷ total points × FDV × airdrop share. The 32% share and the 150K weekly points are official; the 11.1M total is our estimate (see the page's Assumptions). Prediction-market figures come from Polymarket's public Gamma API (${raw("polymarket.json")}): "Yes" prices of the FDV markets, with the 50% point interpolated on a log scale between strikes.</p>
+<p>Your drop = your points ÷ total points × FDV × airdrop share. The 32% share and the 150K weekly points are official; the 11.1M total is our estimate (see the page's Assumptions).</p>
 <h2>Files</h2>
-<p>${["latest.json", "meta.json", "platform.csv", "m/BTC-PERP.csv", "sparks.json", "listings.json", "classes.json", "volumes.json", "polymarket.json", "digest/latest.json"].map(raw).join(" · ")}</p>
+<p>${["latest.json", "meta.json", "platform.csv", "m/BTC-PERP.csv", "sparks.json", "listings.json", "classes.json", "volumes.json", "digest/latest.json"].map(raw).join(" · ")}</p>
 </article>`;
 }
 
@@ -1948,24 +1946,6 @@ function needText(st: DropState, fdv: number, short = false): string {
   return pointsLabel(n.points);
 }
 
-/** Polymarket's prices for VAR's FDV and launch date, as market prices with their time and source. */
-function pmBox(): string {
-  const p = pmData;
-  if (!p || (!p.fdv && !p.launch)) return "";
-  const parts: string[] = [];
-  const f = p.fdv;
-  if (f && f.median !== null) {
-    const use = Math.max(FDV_MIN, Math.round(f.median / 1e7) * 1e7);
-    const hi = f.strikes.find((s) => s.yes <= 0.5);
-    const lo = [...f.strikes].reverse().find((s) => s.yes >= 0.5);
-    parts.push(`traders put about even odds on VAR's FDV one day after launch being above <b>${fdvLabel(f.median)}</b> (between the ${lo ? fdvLabel(lo.fdv) : DASH} market at ${lo ? +(lo.yes * 100).toFixed(1) : DASH}% and the ${hi ? fdvLabel(hi.fdv) : DASH} market at ${hi ? +(hi.yes * 100).toFixed(1) : DASH}%) <button type="button" class="use" data-pmfdv="${use}">Use ${fdvLabel(use)}</button>`);
-  }
-  const l = p.launch?.open[0];
-  if (l) parts.push(`"${esc(l.q)}" trades at <b>${Math.round(l.yes * 100)}%</b> Yes`);
-  if (!parts.length) return "";
-  return `<p class="pm-line"><b>Prediction market</b> · <a href="${esc(f?.url ?? p.launch!.url)}" target="_blank" rel="noopener">Polymarket</a>, read ${when(p.t)}: ${parts.join("; ")}.<br><small class="muted">What traders paid${f?.vol ? ` (${usd(f.vol)} traded across the FDV markets)` : ""}, interpolated on a log scale between strikes; not a forecast by Omni Tape and not advice.${l ? ` See also <a href="${esc(p.launch!.url)}" target="_blank" rel="noopener">the launch-date market</a>.` : ""}</small></p>`;
-}
-
 function viewDrop(): string {
   const st = readDrop(location.hash.split("?")[1] ?? "");
   const num = (k: string, v: number | null, extra = "") =>
@@ -1991,8 +1971,7 @@ ${regBox()}
   <input type="range" id="drop-slider" min="0" max="1000" step="1" value="${sliderFromFdv(st.fdv)}" aria-label="FDV">
   <div class="drop-chips">${SCENARIOS.map((f) => `<button type="button" data-fdv="${f}">${fdvLabel(f)}</button>`).join("")}</div>
   ${err("fdv")}
-  <p class="pm-line"><b>Last funding round</b> · <a href="https://www.variational.io/blog/series-b" target="_blank" rel="noopener">Variational, 18 November 2026</a>: $110M raised at a <b>${fdvLabel(SERIES_B)}</b> valuation <button type="button" class="use" data-pmfdv="${SERIES_B}">Use ${fdvLabel(SERIES_B)}</button><br><small class="muted">What investors paid for a share of the company, not a price for VAR; a token can open above or below it.</small></p>
-  <div id="pm-box">${pmBox()}</div>
+  <p class="ref-line"><b>Last funding round</b> · <a href="https://www.variational.io/blog/series-b" target="_blank" rel="noopener">Variational, 18 November 2026</a>: $110M raised at a <b>${fdvLabel(SERIES_B)}</b> valuation <button type="button" class="use" data-usefdv="${SERIES_B}">Use ${fdvLabel(SERIES_B)}</button><br><small class="muted">What investors paid for a share of the company, not a price for VAR; a token can open above or below it.</small></p>
 </section>
 <div id="drop-out"></div>
 <section class="chart"><div class="chart-head"><h3>What did your points cost?</h3></div>
@@ -2149,8 +2128,6 @@ function bindDrop() {
       : totalKind(st.total, st.tge, st.cont) === "custom"
         ? "Not used: you typed your own total. Pick a date to go back to the estimate."
         : `${totalLabel(COUNTED_POINTS)} counted on 13 Nov + ${n} weekly ${n === 1 ? "drop" : "drops"} of ${(WEEKLY_POINTS / 1000).toFixed(0)}K${late && !st.cont ? ", none after 2026" : ""}`;
-    const pb = document.getElementById("pm-box");
-    if (pb && pmData && !pb.childElementCount) pb.innerHTML = pmBox();
     document.getElementById("drop-fdv-hint")!.textContent = st.fdv > FDV_MAX ? "from the table, above the slider's range" : "";
     document.querySelectorAll<HTMLButtonElement>("[data-fdv]").forEach((b) => b.classList.toggle("on", Number(b.dataset.fdv) === st.fdv));
     const auto = st.abps ?? live;
@@ -2209,8 +2186,8 @@ function bindDrop() {
   slider.addEventListener("input", () => setFdv(fdvFromSlider(Number(slider.value))));
   document.querySelectorAll<HTMLButtonElement>("[data-fdv]").forEach((b) => b.addEventListener("click", () => setFdv(Number(b.dataset.fdv))));
   document.querySelector(".drop-fdv")?.addEventListener("click", (ev) => {
-    const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-pmfdv]");
-    if (b) setFdv(Number(b.dataset.pmfdv));
+    const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-usefdv]");
+    if (b) setFdv(Number(b.dataset.usefdv));
   });
   out.addEventListener("click", (ev) => {
     const r = (ev.target as HTMLElement).closest<HTMLElement>("[data-bfdv]");
@@ -2342,10 +2319,9 @@ async function boot() {
   const load = (async () => {
     try {
       base = await resolveBase();
-      [snap, meta, pmData] = await Promise.all([
+      [snap, meta] = await Promise.all([
         getJson<Snapshot>("latest.json"),
         getJson<typeof meta>("meta.json").catch(() => null),
-        getJson<Polymarket>("polymarket.json").catch(() => null),
       ]);
     } catch (e) {
       snap = null;

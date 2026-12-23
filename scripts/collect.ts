@@ -5,7 +5,7 @@
 //
 // Node >= 22.18 runs this TypeScript directly (type stripping).
 
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DYDX_URL, dydxVolume, HL_URL, hlCoinNames, hlVolume, LIGHTER_DETAILS_URL, LIGHTER_URL, lighterVolume, normalizeSymbol, parseDydx, parseHyperliquid, parseLighterAggregate, type FundingMap, type VenueVolumes } from "../src/lib/venues.ts";
 import { bookCost, midOf, parseHlBook, TAKER_FEE } from "../src/lib/cost.ts";
@@ -18,7 +18,6 @@ import type { Snapshot, Venue } from "../src/lib/types.ts";
 import { buildDigest, change, DAY, newListings, updateListings, type Listings } from "../src/lib/summary.ts";
 import type { HistRow } from "../src/lib/history.ts";
 import { coinNames, updateClasses, type ClassCache } from "../src/lib/classify.ts";
-import { parseFdvEvent, parseLaunchEvent, PM_API, PM_FDV_SLUG, PM_LAUNCH_SLUG, type Polymarket } from "../src/lib/polymarket.ts";
 
 const COINGECKO_LIST = "https://api.coingecko.com/api/v3/coins/list"; // public, no key
 
@@ -216,15 +215,8 @@ async function main() {
     await write(vPath, JSON.stringify(volumes));
   }
 
-  // Polymarket's VAR markets for the VAR page; a failed read keeps the last good file.
-  const [pmFdv, pmLaunch] = await Promise.all([venue(fetchJson(PM_API(PM_FDV_SLUG), {}, 2)), venue(fetchJson(PM_API(PM_LAUNCH_SLUG), {}, 2))]);
-  const first = (x: unknown) => (Array.isArray(x) ? x[0] : null);
-  const pm: Polymarket = {
-    t,
-    fdv: pmFdv instanceof Error ? null : parseFdvEvent(first(pmFdv)),
-    launch: pmLaunch instanceof Error ? null : parseLaunchEvent(first(pmLaunch)),
-  };
-  if (pm.fdv || pm.launch) await write(join(dir, "polymarket.json"), JSON.stringify(pm));
+  // A file this site no longer publishes: take it off the data branch.
+  await rm(join(dir, "polymarket.json"), { force: true });
 
   // Seven-day price lines for the markets table, all in one small file.
   const sparks: Sparks = { t, m: {} };

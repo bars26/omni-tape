@@ -307,7 +307,7 @@ form.calc .chips button.on { color: var(--ink); border-color: var(--omni); }
 .drop-formula code { font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
 .total-meaning { margin: -6px 0 12px; }
 .total-meaning summary { cursor: pointer; color: var(--muted); }
-.pm-line { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
+.ref-line { font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
 
 /* data & sources */
 .prose.wide { max-width: 980px; }
@@ -423,5 +423,5 @@ form.calc label.tge-cont input { width: auto; margin-top: 3px; }
 form.calc label.tge-cont small { display: block; }
 #drop-form { align-items: start; }
 @media (min-width: 761px) { #drop-form { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-.pm-line .use { font: inherit; font-size: 12px; color: var(--omni); background: none; border: 1px solid color-mix(in srgb, var(--omni) 40%, var(--line)); border-radius: 999px; padding: 1px 9px; margin-left: 4px; cursor: pointer; white-space: nowrap; }
-.pm-line .use:hover { background: color-mix(in srgb, var(--omni) 10%, transparent); }
+.ref-line .use { font: inherit; font-size: 12px; color: var(--omni); background: none; border: 1px solid color-mix(in srgb, var(--omni) 40%, var(--line)); border-radius: 999px; padding: 1px 9px; margin-left: 4px; cursor: pointer; white-space: nowrap; }
+.ref-line .use:hover { background: color-mix(in srgb, var(--omni) 10%, transparent); }
