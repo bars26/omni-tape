@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { DYDX_URL, dydxVolume, HL_URL, hlCoinNames, hlVolume, LIGHTER_DETAILS_URL, LIGHTER_URL, lighterVolume, normalizeSymbol, parseDydx, parseHyperliquid, parseLighterAggregate, type FundingMap, type VenueVolumes } from "../src/lib/venues.ts";
 import { bookCost, midOf, parseHlBook, TAKER_FEE } from "../src/lib/cost.ts";
 import { buildSnapshot } from "../src/lib/snapshot.ts";
+import { sparkOf, type Sparks } from "../src/lib/spark.ts";
 import { isPartial, missingMarkets } from "../src/lib/partial.ts";
 import { OMNI_STATS_URL, parseOmniStats } from "../src/lib/omni.ts";
 import { appendAndCompact, MARKET_COLS, marketFile, marketToCsvRow, parseCsv, persistence, PLATFORM_COLS, platformToCsvRow } from "../src/lib/history.ts";
@@ -224,6 +225,14 @@ async function main() {
     launch: pmLaunch instanceof Error ? null : parseLaunchEvent(first(pmLaunch)),
   };
   if (pm.fdv || pm.launch) await write(join(dir, "polymarket.json"), JSON.stringify(pm));
+
+  // Seven-day price lines for the markets table, all in one small file.
+  const sparks: Sparks = { t, m: {} };
+  for (const m of snap.markets) {
+    const s = sparkOf(histories.get(m.tk) ?? [], t);
+    if (s) sparks.m[m.tk] = s;
+  }
+  await write(join(dir, "sparks.json"), JSON.stringify(sparks));
 
   // Written after the history so each market carries its 24 h summaries.
   await write(join(dir, "latest.json"), JSON.stringify(snap));

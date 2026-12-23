@@ -18,6 +18,7 @@ export interface ChartOpts {
   fmt: (v: number) => string;
   zeroLine?: boolean;
   height?: number;
+  focus?: string; // label of the series that matters most: drawn last and full, the others fade
 }
 
 const HOUR = 3600;
@@ -83,13 +84,21 @@ export function timeLabel(t: number): string {
 
 // One watcher per chart box, replaced when the box is drawn again with other data.
 const watchers = new WeakMap<HTMLElement, ResizeObserver>();
+// Lines the reader switched off in the legend; kept while the range changes.
+const hiddenLines = new WeakMap<HTMLElement, Set<string>>();
 
 export function renderChart(host: HTMLElement, opts: ChartOpts): void {
   watchers.get(host)?.disconnect();
   watchers.delete(host);
-  const legend = opts.series
-    .filter((s) => s.points.some((p) => p[1] !== null))
-    .map((s) => `<span class="lg"><i style="background:${s.color}"></i>${s.label}</span>`)
+  const hidden = hiddenLines.get(host) ?? new Set<string>();
+  hiddenLines.set(host, hidden);
+  const shown = opts.series.filter((s) => s.points.some((p) => p[1] !== null));
+  const legend = shown
+    .map((s) =>
+      shown.length > 1
+        ? `<button type="button" class="lg" data-line="${s.label}" aria-pressed="${!hidden.has(s.label)}" title="Show or hide ${s.label}"><i style="background:${s.color}"></i>${s.label}</button>`
+        : `<span class="lg"><i style="background:${s.color}"></i>${s.label}</span>`,
+    )
     .join("");
   const head = `<div class="chart-head"><h3>${opts.title}</h3><div class="legend">${legend}</div></div>`;
   const n = opts.series.reduce((a, s) => a + s.points.filter((p) => p[1] !== null && Number.isFinite(p[1])).length, 0);
@@ -101,20 +110,39 @@ export function renderChart(host: HTMLElement, opts: ChartOpts): void {
   host.innerHTML = `<div class="chart">${head}<div class="chart-box" style="height:${H}px"></div></div>`;
   const box = host.querySelector<HTMLElement>(".chart-box")!;
   let drawn = 0;
-  const redraw = () => {
+  const redraw = (force = false) => {
     const w = Math.round(box.clientWidth);
-    if (w < 40 || w === drawn) return; // folded away (platform charts on phones) or unchanged
+    if (w < 40 || (w === drawn && !force)) return; // folded away (platform charts on phones) or unchanged
     drawn = w;
-    draw(box, opts, w, H);
+    draw(box, { ...opts, series: opts.series.filter((s) => !hidden.has(s.label)) }, w, H);
   };
   redraw();
-  const ro = new ResizeObserver(redraw);
+  host.querySelectorAll<HTMLButtonElement>("[data-line]").forEach((b) => {
+    const label = b.dataset.line!;
+    b.addEventListener("click", () => {
+      if (hidden.has(label)) hidden.delete(label);
+      else if (shown.filter((s) => !hidden.has(s.label)).length > 1) hidden.add(label); // the last line stays
+      b.setAttribute("aria-pressed", String(!hidden.has(label)));
+      redraw(true);
+    });
+    // Pointing at a name brings its line forward.
+    const lift = (on: boolean) => box.querySelectorAll<SVGPathElement>("path[data-l]").forEach((p) => p.classList.toggle("lift", on && p.dataset.l === label));
+    b.addEventListener("pointerenter", () => lift(true));
+    b.addEventListener("pointerleave", () => lift(false));
+    b.addEventListener("focus", () => lift(true));
+    b.addEventListener("blur", () => lift(false));
+  });
+  const ro = new ResizeObserver(() => redraw());
   ro.observe(box);
   watchers.set(host, ro);
 }
 
 function draw(box: HTMLElement, opts: ChartOpts, W: number, H: number): void {
   const all = opts.series.flatMap((s) => s.points.filter((p): p is [number, number] => p[1] !== null && Number.isFinite(p[1])));
+  if (!all.length) {
+    box.innerHTML = `<p class="muted empty">Nothing to draw for this range.</p>`;
+    return;
+  }
   let t0 = Infinity, t1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [t, v] of all) {
     t0 = Math.min(t0, t);
@@ -140,12 +168,14 @@ function draw(box: HTMLElement, opts: ChartOpts, W: number, H: number): void {
   const x = (t: number) => pad.l + ((t - t0) / span) * (W - pad.l - pad.r);
   const y = (v: number) => pad.t + (1 - (v - y0) / (y1 - y0)) * (H - pad.t - pad.b);
 
-  const paths = opts.series
+  const paths = [...opts.series]
+    .sort((a, b) => Number(a.label === opts.focus) - Number(b.label === opts.focus)) // the focus line on top
     .map((s) => {
       const d = segments(s.points, t1)
         .map((run) => run.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join("") + (run.length === 1 ? "h0" : "")) // a lone point still shows as a dot
         .join("");
-      return d ? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 1.6}" stroke-linejoin="round" stroke-linecap="round"/>` : "";
+      const faded = opts.focus && opts.focus !== s.label && opts.series.some((o) => o.label === opts.focus);
+      return d ? `<path d="${d}" data-l="${s.label}" class="${faded ? "faded" : ""}" fill="none" stroke="${s.color}" stroke-width="${s.width ?? 1.6}" stroke-linejoin="round" stroke-linecap="round"/>` : "";
     })
     .join("");
   const grid = yt

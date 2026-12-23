@@ -10,6 +10,8 @@ import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
 import { byHour, legEstimate, pairEstimate, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
 import { compare, costPart, hoursText as sessionHours, livePairs, MATCH_LABEL, NOT_PAIRED, pairByKey, pairOf, PAIRS, payText, perpLeg, swapLeg, type Comparison, type CostPart, type Leg, type PairDef } from "./lib/compare.ts";
 import { highlights, HL_MIN_VOL, type Highlight } from "./lib/highlights.ts";
+import { sparkPath, type Sparks } from "./lib/spark.ts";
+import { heatColor, HEAT_FULL, squarify } from "./lib/treemap.ts";
 import { withoutPartial } from "./lib/partial.ts";
 import { nyText } from "./lib/nytime.ts";
 import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
@@ -86,8 +88,10 @@ interface ListState {
   cls?: "all" | "crypto" | "tradfi"; // markets page: asset class (separate from contract type)
   sub?: AssetClass | ""; // markets page, TradFi only: one TradFi class
   fresh?: boolean; // markets page: first seen in the last 7 days
+  map?: boolean; // markets page: heatmap instead of the table
+  size?: "oi" | "vol"; // what the heatmap boxes measure
 }
-const LIST_DEFAULT = { q: "", type: "all", minVol: 0, sort: "vol", dir: -1, cls: "all", sub: "", fresh: false } as const;
+const LIST_DEFAULT = { q: "", type: "all", minVol: 0, sort: "vol", dir: -1, cls: "all", sub: "", fresh: false, map: false, size: "oi" } as const;
 const list: ListState = { ...LIST_DEFAULT };
 const gaps: ListState = { q: "", type: "perp", minVol: 100_000, sort: "gapAbs", dir: -1, steady: false };
 const costs: ListState = { q: "", type: "perp", minVol: 0, sort: "vol", dir: -1 };
@@ -282,16 +286,26 @@ function shell(active: string, body: string): string {
   </nav>
   <button class="theme" id="theme" aria-label="Toggle light or dark theme" title="Light / dark">◐</button>
 </header>
-${p ? `<section class="kpis">
+${p ? kpis(active === "markets", p, fresh, failed) : ""}
+<main>${body}</main>
+<footer>Unofficial. Not affiliated with Variational. Data comes from public APIs (Variational Omni, Hyperliquid, dYdX, and Lighter's funding feed for Binance, Bybit and Lighter) every 15 minutes. Nothing here is trading advice. <a href="https://github.com/bars26/omni-tape">Source</a></footer>`;
+}
+
+/** Platform totals: boxes on the markets page, one line everywhere else. */
+function kpis(full: boolean, p: Snapshot["platform"], fresh: string, failed: string[]): string {
+  const warn = failed.length ? ` · <span class="warn">no data this round from ${failed.join(", ")}</span>` : "";
+  if (!full) {
+    return `<p class="strip"><span>24h volume <b>${usd(p.vol24)}</b></span><span>Open interest <b>${usd(p.oi)}</b></span><span>TVL <b>${usd(p.tvl)}</b></span><span>Markets <b>${p.markets}</b></span><span class="strip-t">${fresh}${warn}</span></p>`;
+  }
+  const hist = meta ? `${meta.snapshots.toLocaleString("en-US")} snapshots` : DASH;
+  return `<section class="kpis top-kpis">
   <div><span>24h volume</span><b>${usd(p.vol24)}</b></div>
   <div><span>Open interest</span><b>${usd(p.oi)}</b></div>
   <div><span>TVL</span><b>${usd(p.tvl)}</b></div>
-  <div><span>Markets</span><b>${p.markets}</b></div>
-  <div><span>History</span><b>${meta ? `${meta.snapshots.toLocaleString("en-US")} snapshots` : DASH}</b><small>${meta ? `since ${when(meta.first).slice(0, 10)}` : ""}</small></div>
+  <div class="wide-only"><span>Markets</span><b>${p.markets}</b></div>
+  <div class="wide-only"><span>History</span><b>${hist}</b><small>${meta ? `since ${when(meta.first).slice(0, 10)}` : ""}</small></div>
 </section>
-<p class="fresh">${fresh}${failed.length ? ` · <span class="warn">no data this round from ${failed.join(", ")}</span>` : ""}</p>` : ""}
-<main>${body}</main>
-<footer>Unofficial. Not affiliated with Variational. Data comes from public APIs (Variational Omni, Hyperliquid, dYdX, and Lighter's funding feed for Binance, Bybit and Lighter) every 15 minutes. Nothing here is trading advice. <a href="https://github.com/bars26/omni-tape">Source</a></footer>`;
+<p class="fresh">${fresh}<span class="phone-only"> · ${p.markets} markets · ${hist}</span>${warn}</p>`;
 }
 
 function controls(st: ListState, id: string): string {
@@ -319,6 +333,15 @@ function controls(st: ListState, id: string): string {
 function th(st: ListState, key: string, label: string, title = "", cls = "num"): string {
   const on = st.sort === key;
   return `<th class="${cls}" ${title ? `title="${esc(title)}"` : ""}><button data-sort="${key}" class="${on ? "on" : ""}">${label}${on ? (st.dir < 0 ? " ↓" : " ↑") : ""}</button></th>`;
+}
+
+/** A column whose cells carry a second figure: both can be sorted by. */
+function th2(st: ListState, a: [key: string, label: string, title: string], b: [key: string, label: string, title: string]): string {
+  const btn = ([key, label, title]: [string, string, string], cls: string) => {
+    const on = st.sort === key;
+    return `<button data-sort="${key}" class="${cls}${on ? " on" : ""}" title="${esc(title)}">${label}${on ? (st.dir < 0 ? " ↓" : " ↑") : ""}</button>`;
+  };
+  return `<th class="num">${btn(a, "")}<br>${btn(b, "th-sub")}</th>`;
 }
 
 function chgCell(x: number | null | undefined, fmt: (v: number | null | undefined) => string = chg): string {
@@ -374,6 +397,8 @@ function readList() {
   list.sub = list.cls === "tradfi" ? one(q.get("sub"), TRADFI, "" as AssetClass) : "";
   list.type = one(q.get("type"), ["all", "perp", "swap"] as const, "all");
   list.fresh = q.get("new") === "1";
+  list.map = q.get("view") === "map";
+  list.size = q.get("size") === "vol" ? "vol" : "oi";
   list.q = q.get("q") ?? "";
   const v = Number(q.get("vol"));
   list.minVol = [10_000, 100_000, 1_000_000].includes(v) ? v : 0;
@@ -386,6 +411,8 @@ function listHash(): string {
   if (list.sub) q.set("sub", list.sub);
   if (list.type !== "all") q.set("type", list.type);
   if (list.fresh) q.set("new", "1");
+  if (list.map) q.set("view", "map");
+  if (list.map && list.size === "vol") q.set("size", "vol");
   if (list.q) q.set("q", list.q);
   if (list.minVol) q.set("vol", String(list.minVol));
   if (list.sort !== "vol" || list.dir !== -1) {
@@ -486,14 +513,64 @@ function arcNotice(): string {
   return `<aside class="notice" id="arc-notice"><div><b>Omni is moving to Arc.</b> Variational <a href="${ARC_POST}" target="_blank" rel="noopener">announced it on 22 December 2026</a>: new accounts start settling on Arc in the coming weeks, and existing users will get a migration process later. As of 23 December it had not published any migration steps; when it does, follow them only from variational.io.</div><button type="button" id="arc-close" aria-label="Hide this notice" title="Hide">×</button></aside>`;
 }
 
-/** Phones: one compact card per market instead of a 13-column table. */
+/** Phones: one compact card per market instead of a wide table. The whole card opens the market. */
+function card(m: MarketRow, leftSub: string, right: string, rightSub: string, attrs = ""): string {
+  return `<li class="mcard" ${attrs}>${star(m.tk)}<div class="mc-l"><a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a>${newTag(m)}<div class="mc-s">${leftSub}</div></div>
+<div class="mc-r"><div>${right}</div><div class="mc-s">${rightSub}</div></div></li>`;
+}
+const tone = (x: number | null | undefined) => (x === null || x === undefined ? "muted" : x > 0 ? "pos" : x < 0 ? "neg" : "");
+const shortName = (m: MarketRow) => esc(m.name.replace(/^Swap on /, ""));
+const priceLine = (m: MarketRow) => `<b>${price(m.mark)}</b> <span class="mc-c ${tone(m.d24?.mark)}">${chg(m.d24?.mark)}</span>`;
+
 function marketCard(m: MarketRow): string {
-  const c = m.d24?.mark;
-  return `<li class="mcard">${star(m.tk)}<div class="mc-l"><a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a>${newTag(m)}<div class="mc-s">${CLASS_ONE[clsOf(m)]} · ${esc(m.name.replace(/^Swap on /, ""))}</div></div>
-<div class="mc-r"><div><b>${price(m.mark)}</b> <span class="mc-c ${c === null || c === undefined ? "muted" : c > 0 ? "pos" : c < 0 ? "neg" : ""}">${chg(c)}</span></div><div class="mc-s">Vol ${usd(m.vol)} · Fund. ${apr(m.fNext)}</div></div></li>`;
+  return card(m, `${CLASS_ONE[clsOf(m)]} · ${shortName(m)}`, priceLine(m), `Vol ${usd(m.vol)} · Fund. ${apr(m.fNext)}`);
 }
 
-const CARD_SORTS: [key: string, dir: 1 | -1, label: string][] = [
+/** How long the gap has held, in words short enough for a card. */
+function persText(m: MarketRow): string {
+  const p = m.p24;
+  if (!p || p.n < MIN_PERSIST) return "24 h: not enough data";
+  const k = Math.max(p.above, p.below);
+  return k / p.n < 0.6 ? "24 h: mixed" : `24 h: ${p.above >= p.below ? "higher" : "lower"} ${k}/${p.n}`;
+}
+function fundingCard(m: MarketRow): string {
+  const g = gap(m);
+  return card(m, persText(m), `<span class="mc-k">Gap</span> <b class="${tone(g)}">${g === null ? DASH : chg(g, Math.abs(g) >= 1 ? 0 : 1)}</b>`, `Omni ${apr(m.fNext)} · others ${apr(venueMedian(m.v))}`);
+}
+function costCard(m: MarketRow): string {
+  const d = diff(m.h100k, m.o100k);
+  const who =
+    d === null
+      ? m.o100k !== null && (m.h100k === null || m.h100k === undefined)
+        ? `<span class="tag omni">Omni</span> <span class="muted">only quote</span>`
+        : DASH
+      : Math.abs(d) < 0.5
+        ? `<span class="muted">about even</span>`
+        : `<span class="tag ${d > 0 ? "omni" : "hl"}">${d > 0 ? "Omni" : "HL"}</span> by ${bps(Math.abs(d))} bps`;
+  const pair = (o: number | null | undefined, h: number | null | undefined, none: string) => `Omni ${bps(o)} · HL ${h === null || h === undefined ? none : bps(h)}`;
+  return card(m, `$1K: ${pair(m.o1k, m.h1k, DASH)}`, who, `$100K: ${pair(m.o100k, m.h100k, "thin")}`);
+}
+
+type CardSort = [key: string, dir: 1 | -1, label: string];
+const FUNDING_SORTS: CardSort[] = [
+  ["gapAbs", -1, "Widest gap"],
+  ["gap", -1, "Omni highest above others"],
+  ["gap", 1, "Omni furthest below others"],
+  ["pers", -1, "Steadiest over 24 h"],
+  ["f", -1, "Highest Omni funding"],
+  ["f", 1, "Lowest Omni funding"],
+  ["vol", -1, "Highest volume"],
+  ["tk", 1, "Name, A to Z"],
+];
+const COST_SORTS: CardSort[] = [
+  ["vol", -1, "Highest volume"],
+  ["d100k", -1, "Omni cheaper by most, $100K"],
+  ["d100k", 1, "Hyperliquid cheaper by most, $100K"],
+  ["d1k", -1, "Omni cheaper by most, $1K"],
+  ["o100k", 1, "Lowest Omni cost, $100K"],
+  ["tk", 1, "Name, A to Z"],
+];
+const CARD_SORTS: CardSort[] = [
   ["vol", -1, "Highest volume"],
   ["chg24", -1, "Biggest gain, 24 h"],
   ["chg24", 1, "Biggest fall, 24 h"],
@@ -505,30 +582,204 @@ const CARD_SORTS: [key: string, dir: 1 | -1, label: string][] = [
   ["tk", 1, "Name, A to Z"],
 ];
 /** The cards have no column headers to click, so phones get the sort as a menu. */
-function cardSort(): string {
-  const cur = `${list.sort}:${list.dir}`;
-  const known = CARD_SORTS.some(([k, d]) => `${k}:${d}` === cur);
-  return `<label class="card-sort">Sort <select id="card-sort">${known ? "" : `<option value="${cur}" selected>Custom</option>`}${CARD_SORTS.map(([k, d, l]) => `<option value="${k}:${d}" ${`${k}:${d}` === cur ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+function cardSort(st: ListState, sorts: CardSort[]): string {
+  const cur = `${st.sort}:${st.dir}`;
+  const known = sorts.some(([k, d]) => `${k}:${d}` === cur);
+  return `<label class="card-sort">Sort <select id="card-sort">${known ? "" : `<option value="${cur}" selected>Custom</option>`}${sorts.map(([k, d, l]) => `<option value="${k}:${d}" ${`${k}:${d}` === cur ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+}
+
+// ---------- heatmap (markets page) ----------
+
+const HEAT_MAX = 60; // smaller boxes would be unreadable slivers
+const heatSize = (m: MarketRow) => (list.size === "vol" ? m.vol : oi(m)) ?? 0;
+const heatWord = () => (list.size === "vol" ? "24h volume" : "open interest");
+const heatRows = (rows: MarketRow[]) => rows.filter((m) => heatSize(m) > 0).sort((a, b) => heatSize(b) - heatSize(a)).slice(0, HEAT_MAX);
+
+function viewSwitch(rows: MarketRow[]): string {
+  const seg = (on: boolean, attr: string, label: string) => `<button type="button" ${attr} class="${on ? "on" : ""}" aria-pressed="${on}">${label}</button>`;
+  return `<div class="viewbar"><div class="seg" role="group" aria-label="View">${seg(!list.map, 'data-view="list"', PHONE.matches ? "List" : "Table")}${seg(Boolean(list.map), 'data-view="map"', "Heatmap")}</div>${
+    list.map
+      ? `<div class="seg" role="group" aria-label="Box size">${seg(list.size !== "vol", 'data-size="oi"', "Size: open interest")}${seg(list.size === "vol", 'data-size="vol"', "Size: 24h volume")}</div>${heatRows(rows).length ? `<button type="button" class="link" id="heat-save">Save as image</button>` : ""}`
+      : ""
+  }</div>`;
+}
+
+function heatBox(rows: MarketRow[]): string {
+  const top = heatRows(rows);
+  if (!top.length) return `<p class="muted">No market matches these filters.</p>`;
+  const all = rows.reduce((a, m) => a + heatSize(m), 0);
+  const part = top.reduce((a, m) => a + heatSize(m), 0);
+  return `<div class="heat" id="heat"></div>
+<div class="heat-key"><span>−${HEAT_FULL * 100}%</span><i style="background:linear-gradient(90deg, ${heatColor(-1)}, ${heatColor(0)}, ${heatColor(1)})"></i><span>+${HEAT_FULL * 100}%</span><span>24 h price change; stronger moves keep the end colour</span></div>
+<p class="note">Box size = ${heatWord()}. ${top.length < rows.length ? `The ${top.length} largest of ${rows.length} markets, ${((part / all) * 100).toFixed(0)}% of their ${heatWord()}.` : ""} The same numbers are in the ${PHONE.matches ? "list" : "table"} view.</p>`;
+}
+
+/** The heatmap as SVG text: on the page with links, in the saved image without. Colours are inline so the image needs no stylesheet. */
+function heatSvg(rows: MarketRow[], box: { x: number; y: number; w: number; h: number }, links: boolean): string {
+  const top = heatRows(rows);
+  const groups = CLASSES.map((c) => ({ c, ms: top.filter((m) => clsOf(m) === c) }))
+    .filter((g) => g.ms.length)
+    .map((g) => ({ ...g, sum: g.ms.reduce((a, m) => a + heatSize(m), 0) }))
+    .sort((a, b) => b.sum - a.sum);
+  const single = groups.length === 1;
+  const HEAD = 17;
+  return squarify(groups.map((g) => g.sum), box)
+    .map((r, i) => {
+      const g = groups[i];
+      const head = !single && r.h > 50 && r.w > 44 ? HEAD : 0;
+      const label = head ? `<text x="${(r.x + 4).toFixed(1)}" y="${(r.y + 12.5).toFixed(1)}" class="heat-g" font-size="11" font-weight="600">${fitText(CLASS_LABEL[g.c], r.w - 6, 11)}</text>` : "";
+      const cells = squarify(g.ms.map(heatSize), { x: r.x, y: r.y + head, w: r.w, h: r.h - head })
+        .map((q, k) => heatCell(g.ms[k], q, links))
+        .join("");
+      return label + cells;
+    })
+    .join("");
+}
+
+/** Text cut to a width, at about 0.62 em a character; "" when not even three letters fit. */
+function fitText(s: string, w: number, size: number): string {
+  const n = Math.floor(w / (size * 0.62));
+  return s.length <= n ? esc(s) : n >= 4 ? `${esc(s.slice(0, n - 1))}…` : "";
+}
+
+function heatCell(m: MarketRow, q: { x: number; y: number; w: number; h: number }, links: boolean): string {
+  const w = Math.max(0, q.w - 2); // a 2 px gap keeps neighbours apart
+  const h = Math.max(0, q.h - 2);
+  if (w < 1 || h < 1) return "";
+  const c = m.d24?.mark ?? null;
+  // The largest name size that fits; the full ticker only where it fits whole.
+  const short = m.tk.replace(/-(PERP|SWAP)$/, "");
+  const at = (s: string) => Math.min(26, (w - 8) / (s.length * 0.7), h / 2.7);
+  const full = at(m.tk) >= 12;
+  const name = full ? m.tk : short;
+  const fs = at(name);
+  const pc = c !== null && Math.abs(c) < 0.0005 ? "0.0%" : chg(c, 1);
+  const ps = Math.max(9, Math.min(fs * 0.72, (w - 6) / (pc.length * 0.6)));
+  const cx = (q.x + 1 + w / 2).toFixed(1);
+  const cy = q.y + 1 + h / 2;
+  const two = fs >= 8.5 && h >= fs + ps + 6;
+  const text =
+    fs >= 8.5
+      ? `<text x="${cx}" y="${(cy + (two ? -1 : fs * 0.35)).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="600" fill="#fff">${esc(name)}</text>${two ? `<text x="${cx}" y="${(cy + ps + 1).toFixed(1)}" text-anchor="middle" font-size="${ps.toFixed(1)}" fill="#fff">${pc}</text>` : ""}`
+      : "";
+  const rect = `<rect x="${(q.x + 1).toFixed(1)}" y="${(q.y + 1).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${heatColor(c)}"/>${text}`;
+  return links ? `<a href="#/m/${encodeURIComponent(m.tk)}" data-heat="${esc(m.tk)}" aria-label="${esc(m.tk)}, ${pc} in 24 hours, ${heatWord()} ${usd(heatSize(m))}">${rect}</a>` : rect;
+}
+
+let heatWatch: ResizeObserver | null = null;
+function fillHeat() {
+  heatWatch?.disconnect();
+  heatWatch = null;
+  const host = document.getElementById("heat");
+  if (!host) return;
+  const rows = filtered(list);
+  let drawn = 0;
+  const redraw = () => {
+    const w = Math.round(host.clientWidth);
+    if (w < 40 || w === drawn) return;
+    drawn = w;
+    const h = PHONE.matches ? 540 : Math.round(Math.min(600, Math.max(420, w * 0.5)));
+    host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="group" aria-label="Heatmap of Omni markets by ${heatWord()}">${heatSvg(rows, { x: 0, y: 0, w, h }, true)}</svg><div class="tip" hidden></div>`;
+  };
+  redraw();
+  heatWatch = new ResizeObserver(redraw);
+  heatWatch.observe(host);
+
+  const show = (a: Element | null | undefined) => {
+    const tip = host.querySelector<HTMLElement>(".tip");
+    if (!tip) return;
+    const m = a && snap?.markets.find((x) => x.tk === (a as SVGAElement).dataset.heat);
+    if (!a || !m) return void (tip.hidden = true);
+    const row = (k: string, v: string) => `<div>${k}<b>${v}</b></div>`;
+    tip.innerHTML = `<div class="tip-t">${esc(m.tk)} · ${shortName(m)}</div>${row("Mark", price(m.mark))}${row("24 h", chg(m.d24?.mark))}${row("24h volume", usd(m.vol))}${row("Open interest", usd(oi(m)))}${row("Funding", apr(m.fNext))}`;
+    tip.hidden = false;
+    const r = a.getBoundingClientRect();
+    const b = host.getBoundingClientRect();
+    const right = r.right - b.left + 6;
+    tip.style.left = `${Math.max(0, right + tip.offsetWidth <= b.width ? right : r.left - b.left - tip.offsetWidth - 6)}px`;
+    tip.style.top = `${Math.max(0, Math.min(r.top - b.top, b.height - tip.offsetHeight))}px`;
+  };
+  host.onpointermove = (ev) => ev.pointerType === "mouse" && show((ev.target as Element).closest("[data-heat]"));
+  host.onpointerleave = () => show(null);
+  host.addEventListener("focusin", (ev) => show((ev.target as Element).closest("[data-heat]")));
+  host.addEventListener("focusout", () => show(null));
+}
+
+/** 1200 × 675 PNG of the current heatmap, titled and dated, for posting. */
+async function saveHeat(btn: HTMLButtonElement) {
+  if (!snap) return;
+  const W = 1200;
+  const H = 675;
+  const what = list.sub ? CLASS_LABEL[list.sub] : list.cls === "crypto" ? "Crypto" : list.cls === "tradfi" ? "TradFi" : "All markets";
+  const kx = W - 24 - 200;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W * 2}" height="${H * 2}" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"><style>.heat-g{fill:#b6b9c4}</style>
+<defs><linearGradient id="k"><stop offset="0" stop-color="${heatColor(-1)}"/><stop offset=".5" stop-color="${heatColor(0)}"/><stop offset="1" stop-color="${heatColor(1)}"/></linearGradient></defs>
+<rect width="${W}" height="${H}" fill="#0f1014"/>
+<text x="24" y="40" font-size="24" font-weight="700" fill="#fff">Variational Omni, last 24 hours</text>
+<text x="24" y="62" font-size="14" fill="#b6b9c4">${esc(what)} · box size = ${heatWord()} · ${when(snap.t)}</text>
+<rect x="${kx}" y="30" width="200" height="10" rx="5" fill="url(#k)"/>
+<text x="${kx}" y="58" font-size="12" fill="#b6b9c4">−${HEAT_FULL * 100}%</text><text x="${W - 24}" y="58" font-size="12" text-anchor="end" fill="#b6b9c4">+${HEAT_FULL * 100}%</text><text x="${kx + 100}" y="58" font-size="12" text-anchor="middle" fill="#b6b9c4">24 h price</text>
+${heatSvg(filtered(list), { x: 23, y: 78, w: W - 46, h: H - 78 - 36 }, false)}
+<text x="24" y="${H - 13}" font-size="13" fill="#b6b9c4">omni-tape.vercel.app</text><text x="${W - 24}" y="${H - 13}" font-size="13" text-anchor="end" fill="#b6b9c4">Unofficial. Not trading advice.</text></svg>`;
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const cv = document.createElement("canvas");
+    cv.width = W * 2;
+    cv.height = H * 2;
+    cv.getContext("2d")!.drawImage(img, 0, 0, W * 2, H * 2);
+    const png = await new Promise<Blob | null>((ok) => cv.toBlob(ok, "image/png"));
+    if (!png) throw new Error("no image");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(png);
+    a.download = `omni-heatmap-${when(snap.t).slice(0, 16).replace(/[ :]/g, "-")}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    btn.textContent = "Saved";
+  } catch {
+    btn.textContent = "Could not make the image";
+  } finally {
+    URL.revokeObjectURL(url);
+    setTimeout(() => (btn.textContent = "Save as image"), 2500);
+  }
+}
+
+// ---------- 7-day price lines (markets table) ----------
+
+let sparks: Promise<Sparks | null> | null = null;
+async function fillSparks() {
+  const cells = document.querySelectorAll<HTMLElement>("[data-sp]");
+  if (!cells.length) return;
+  sparks ??= getJson<Sparks>("sparks.json").catch(() => null);
+  const s = await sparks;
+  cells.forEach((el) => {
+    const x = s?.m[el.dataset.sp!];
+    if (!x) return void (el.innerHTML = `<span class="muted">${DASH}</span>`);
+    const span = x.d >= 6.5 ? "7 days" : `${x.d < 1.5 ? "1 day" : `${Math.round(x.d)} days`}, all the history there is`;
+    el.innerHTML = `<svg class="spark" width="96" height="26" viewBox="0 0 96 26" role="img" aria-label="${chg(x.c, 1)} over ${span}"><title>${chg(x.c, 1)} over ${span}</title><path d="${sparkPath(x.y, 96, 26)}" fill="none" stroke="var(${x.c >= 0 ? "--pos" : "--neg"})" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  });
 }
 
 function viewMarkets(): string {
   readList();
   const rows = filtered(list);
   const phone = PHONE.matches;
-  const body = phone ? "" : rows
+  const body = phone || list.map ? "" : rows
     .slice(0, 400)
     .map((m) => {
       const ls = longShare(m);
+      const o24 = m.d24?.oi;
+      const vo = volOi(m);
       return `<tr>
-  <td class="mk">${star(m.tk)}<a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a>${newTag(m)}<div class="nm">${esc(m.name)}</div></td>
-  <td>${classTag(m)}</td>
+  <td class="mk">${star(m.tk)}<a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a> ${classTag(m)}${newTag(m)}<div class="nm">${esc(m.name)}</div></td>
+  <td class="sp" data-sp="${esc(m.tk)}"></td>
   <td class="num">${price(m.mark)}</td>
   ${chgCell(m.d24?.mark)}
-  <td class="num">${usd(m.vol)}</td>
-  <td class="num">${usd(oi(m))}</td>
-  ${chgCell(m.d24?.oi, (v) => chg(v, 1))}
+  <td class="num">${usd(m.vol)}<div class="nm">${vo === null ? DASH : `${vo.toFixed(vo < 10 ? 1 : 0)}× OI`}</div></td>
+  <td class="num">${usd(oi(m))}<div class="nm ${o24 ? (o24 > 0 ? "pos" : "neg") : ""}">${chg(o24, 1)}</div></td>
   <td class="num"><span class="skew" style="--l:${ls === null ? 0.5 : ls}" title="long ${pct(ls)} / short ${ls === null ? DASH : pct(1 - ls)}"></span>${pct(ls)}</td>
-  <td class="num">${volOi(m) === null ? DASH : `${volOi(m)!.toFixed(volOi(m)! < 10 ? 2 : 0)}×`}</td>
   ${omniFundCell(m)}
   ${fcell(venueMedian(m.v))}
   <td class="num">${bps(m.spread)}</td>
@@ -545,22 +796,21 @@ ${highlightBand()}
 ${newBand(fresh)}
 ${classBar()}
 ${tradfiSummary(rows)}
-<p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}${list.fresh ? " · new = first seen on Omni Tape in the last 7 days (Omni publishes no listing date)" : ""}</p>
-${phone ? `${cardSort()}<ul class="mcards">${rows.slice(0, 400).map(marketCard).join("")}</ul>` : `<div class="table-wrap"><table>
+<p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 && !list.map ? " (first 400 shown)" : ""}${list.fresh ? " · new = first seen on Omni Tape in the last 7 days (Omni publishes no listing date)" : ""}</p>
+${viewSwitch(rows)}
+${list.map ? heatBox(rows) : phone ? `${cardSort(list, CARD_SORTS)}<ul class="mcards">${rows.slice(0, 400).map(marketCard).join("")}</ul>` : `<div class="table-wrap"><table class="mk-table">
 <thead><tr>
   ${th(list, "tk", "Market", "", "")}
-  ${th(list, "cls", "Class", "Asset class, from Omni's docs or the market's name (see Sources)", "")}
+  <th title="Mark price over the last 7 days, one point per 4 hours">Last 7 days</th>
   ${th(list, "mark", "Mark")}
   ${th(list, "chg24", "24 h", "Mark price change over the last 24 hours")}
-  ${th(list, "vol", "24h vol")}
-  ${th(list, "oi", "Open int.")}
-  ${th(list, "oi24", "OI 24 h", "Change in total open interest over the last 24 hours")}
+  ${th2(list, ["vol", "24h vol", "24h volume"], ["voi", "vs OI", "24h volume divided by open interest: how many times the open positions turned over in a day"])}
+  ${th2(list, ["oi", "Open int.", "Open interest, long plus short"], ["oi24", "24 h change", "Change in total open interest over the last 24 hours"])}
   ${th(list, "long", "Long share", "Share of open interest that is long")}
-  ${th(list, "voi", "Vol/OI", "24h volume divided by open interest: how many times the open positions turned over in a day")}
   ${th(list, "f", "Funding", "Omni's next funding rate, annualized")}
   ${th(list, "med", "Elsewhere", "Median annualized funding on Hyperliquid, dYdX, Binance, Bybit and Lighter")}
   ${th(list, "spread", "Spread", "Base bid/ask spread in basis points")}
-  ${th(list, "imp", "Buy $100K, bps", "Price impact of buying $100K on Omni: its indicative $100K ask versus mid, in basis points (1 bps = $10 on $100K). Buy side only; selling and the round trip are on the Trade cost page.")}
+  ${th(list, "imp", "Buy $100K", "Price impact of buying $100K on Omni: its indicative $100K ask versus mid, in basis points (1 bps = $10 on $100K). Buy side only; selling and the round trip are on the Trade cost page.")}
 </tr></thead><tbody>${body}</tbody></table></div>`}
 </div>`;
 }
@@ -582,14 +832,14 @@ function viewFunding(): string {
   return `<div class="lede"><h1>Funding gaps</h1><p>Omni's next funding rate next to the same market on other venues, all annualized. <b>Gap</b> is Omni minus the median of the others. Rates move every interval, venues pay on different schedules (Omni: 1–8 h), and a gap says nothing about fees, spread or the cost of holding both sides. <b>Last 24 h</b> tells a one-off spike from a gap that has held for hours: "higher 89/96" means Omni was above the others in 89 of the last 96 snapshots.</p></div>
 ${controls(gaps, "gaps")}
 <p class="count">${rows.length} markets listed on Omni and at least one other venue${gaps.steady ? ", with a gap that held one way in at least 80% of the last 24 h" : ""}</p>
-<div class="table-wrap"><table>
+${PHONE.matches ? `${cardSort(gaps, FUNDING_SORTS)}<ul class="mcards">${rows.slice(0, 300).map(fundingCard).join("")}</ul>` : `<div class="table-wrap"><table>
 <thead><tr>
   ${th(gaps, "tk", "Market", "", "")}
   ${th(gaps, "f", "Omni")}
   ${VENUES.map((v) => th(gaps, v, VENUE_LABEL[v])).join("")}
   ${th(gaps, "gapAbs", "Gap", "Omni minus the median of the other venues; sorted by size")}
   ${th(gaps, "pers", "Last 24 h", "How often Omni's funding sat above (or below) the other venues' median over the last 24 h of 15-minute snapshots; sorted by how one-sided it was")}
-</tr></thead><tbody>${body}</tbody></table></div>`;
+</tr></thead><tbody>${body}</tbody></table></div>`}`;
 }
 
 function costCell(x: number | null | undefined, thin = false): string {
@@ -625,7 +875,7 @@ function viewCost(): string {
   return `<div class="lede"><h1>Trade cost</h1><p>What a market order costs, in basis points of each venue's own mid price, averaged over buying and selling, fees included. Omni charges no trading fee and earns on the spread; Hyperliquid's base-tier taker fee is 4.5 bps. Omni's numbers are its <b>indicative</b> quotes: the firm quote you get on submit can be better or worse. Hyperliquid's come from its order book at the same moment. Each market's page also checks Lighter's book live.</p></div>
 ${controls(costs, "costs")}
 <p class="count">${rows.length} markets on both venues${compared ? ` · at $100K Omni is cheaper on ${omniWins} of ${compared} where both can fill` : ""}</p>
-<div class="table-wrap"><table>
+${PHONE.matches ? `${cardSort(costs, COST_SORTS)}<ul class="mcards">${rows.slice(0, 300).map(costCard).join("")}</ul>` : `<div class="table-wrap"><table>
 <thead><tr>
   ${th(costs, "tk", "Market", "", "")}
   ${th(costs, "o1k", "Omni $1K", "Omni one-way cost for $1K, bps")}
@@ -634,7 +884,7 @@ ${controls(costs, "costs")}
   ${th(costs, "o100k", "Omni $100K", "Omni one-way cost for $100K, bps")}
   ${th(costs, "h100k", "Hyperliquid $100K", "Hyperliquid one-way cost for $100K incl. fee, bps")}
   ${th(costs, "d100k", "Cheaper at $100K", "Sorted by Hyperliquid minus Omni", "")}
-</tr></thead><tbody>${body}</tbody></table></div>`;
+</tr></thead><tbody>${body}</tbody></table></div>`}`;
 }
 
 /** Every number on the site: what it is, where it comes from, and how it is worked out. */
@@ -657,6 +907,7 @@ ${row("Mark, 24h volume, open interest", `Omni ${doc("technical-documentation/ap
 ${row("Funding (perps)", "Omni stats: <code>funding.next.annualized_rate</code>, <code>interval_rate</code>, <code>interval_seconds</code>", `Annualized for the table. One payment = annual × interval ÷ 365 days (${doc("omni/trading/funding-rates", "funding docs")}); positive means longs pay.`)}
 ${row("Funding (swaps)", "Omni stats: <code>interval_long_rate</code>, <code>interval_short_rate</code>, <code>next_timestamp</code>", `Separate long and short rates, one payment per trading day at the 17:00 ET close; positive long = longs pay, positive short = shorts receive (${doc("omni/trading/swaps", "swaps docs")}). Never derived from each other.`)}
 ${row("Elsewhere", "Hyperliquid and dYdX APIs; Binance, Bybit and Lighter via Lighter's funding feed", "Median of the venues that list the same base symbol, annualized.")}
+${row("Last 7 days, heatmap", `Omni Tape's own archive (${raw("sparks.json")}, ${raw("latest.json")})`, `The small line is the last mark price in each 4 hours, scaled to that market's own low and high; green or red by the change over the window. Heatmap boxes are sized by open interest or 24h volume and coloured by the 24 h price change, with full colour from ±${HEAT_FULL * 100}%.`)}
 ${row("Spread, buy $100K, cost", `Omni quotes (base, $1K, $100K, $1M on major markets) with <code>quotes.updated_at</code>; Hyperliquid order books`, "One-way cost = average of buying and selling the size against the base mid, fee included (Omni charges none; Hyperliquid 4.5 bps). Between quoted sizes the cost is interpolated and labelled; above the largest quote it is not priced.")}
 ${row("New · 7d", "Omni Tape's own archive (" + raw("listings.json") + ")", "Omni publishes no listing date, so a market is new when Omni Tape first saw it in the last 7 days. Markets present on the archive's first day are not new, and a market that comes back after a gap keeps its first date.")}
 </tbody></table></div>
@@ -677,7 +928,7 @@ ${row("New · 7d", "Omni Tape's own archive (" + raw("listings.json") + ")", "Om
 <h2>VAR page</h2>
 <p>Your drop = your points ÷ total points × FDV × airdrop share. The 32% share and the 150K weekly points are official; the 11.1M total is our estimate (see the page's Assumptions). Prediction-market figures come from Polymarket's public Gamma API (${raw("polymarket.json")}): "Yes" prices of the FDV markets, with the 50% point interpolated on a log scale between strikes.</p>
 <h2>Files</h2>
-<p>${["latest.json", "meta.json", "platform.csv", "m/BTC-PERP.csv", "listings.json", "classes.json", "volumes.json", "polymarket.json", "digest/latest.json"].map(raw).join(" · ")}</p>
+<p>${["latest.json", "meta.json", "platform.csv", "m/BTC-PERP.csv", "sparks.json", "listings.json", "classes.json", "volumes.json", "polymarket.json", "digest/latest.json"].map(raw).join(" · ")}</p>
 </article>`;
 }
 
@@ -757,7 +1008,7 @@ ${m ? `<p class="fresh"><a href="#/calc?m=${encodeURIComponent(tk)}">Estimate a 
           { label: "Short (+ = receives)", color: "var(--c2)", points: s("fs") },
         ]
       : [{ label: "Omni", color: COLOR.omni, points: s("fo"), width: 2.4 }, ...VENUES.map((v) => ({ label: VENUE_LABEL[v], color: COLOR[v], points: s(v) }))];
-    renderChart(document.getElementById("c-f")!, { title: isSwap ? "Swap funding, annualized (recorded from 2 Dec 2026)" : "Funding, annualized", series: fund, fmt: apr, zeroLine: true });
+    renderChart(document.getElementById("c-f")!, { title: isSwap ? "Swap funding, annualized (recorded from 2 Dec 2026)" : "Funding, annualized", series: fund, fmt: apr, zeroLine: true, ...(isSwap ? {} : { focus: "Omni" }) });
     renderChart(document.getElementById("c-oi")!, {
       title: "Open interest",
       series: [
@@ -948,6 +1199,16 @@ function viewWatch(): string {
     return `<div class="lede"><h1>Watchlist</h1><p>Star markets (☆) in any table or on a market's page and they collect here: price over the last 24 h, funding against other venues, how long the gap has held, and what $100K costs to trade. The list is kept in this browser only; there is no account.</p></div>
 <p class="count">Start with a few:</p><div class="suggest">${sugg.map((tk) => `<button class="chip-btn" data-star="${tk}">☆ ${tk}</button>`).join("")}</div>`;
   }
+  const lede = `<div class="lede"><h1>Watchlist</h1><p>Kept in this browser only. Click ★ to remove a market.</p></div>`;
+  if (PHONE.matches) {
+    return `${lede}<ul class="mcards">${tks
+      .map((tk) => {
+        const m = snap?.markets.find((x) => x.tk === tk);
+        if (!m) return `<li class="mcard">${star(tk)}<div class="mc-l"><b>${esc(tk)}</b><div class="mc-s">Not in the latest snapshot</div></div></li>`;
+        return card(m, "<span data-spark></span>", `<b>${price(m.mark)}</b> <span class="mc-c ${tone(m.d24?.mark)}" data-chg>${chg(m.d24?.mark)}</span>`, `Fund. ${apr(m.fNext)} · others ${apr(venueMedian(m.v))}<br>$100K cost ${bps(m.o100k)} bps · Vol ${usd(m.vol)}`, `data-tk="${esc(tk)}"`);
+      })
+      .join("")}</ul>`;
+  }
   const rows = tks.map((tk) => {
     const m = snap?.markets.find((x) => x.tk === tk);
     if (!m) return `<tr><td class="mk">${star(tk)}<span class="tk">${esc(tk)}</span></td><td colspan="8" class="muted">Not in the latest snapshot</td></tr>`;
@@ -964,7 +1225,7 @@ function viewWatch(): string {
   ${bpsUsdCell(m.o100k)}
 </tr>`;
   });
-  return `<div class="lede"><h1>Watchlist</h1><p>Kept in this browser only. Click ★ to remove a market.</p></div>
+  return `${lede}
 <div class="table-wrap"><table>
 <thead><tr><th>Market</th><th class="num">Mark · 24 h</th><th class="num">24 h</th><th class="num">24h vol</th><th class="num">Long share</th><th class="num" title="Omni's next funding, annualized">Funding</th><th class="num" title="Median funding on the other venues">Elsewhere</th><th class="num" title="How the funding gap behaved over the last 24 h">Last 24 h</th><th class="num" title="Omni one-way cost of a $100K market order (buy and sell averaged), in basis points; dollars on $100K below">$100K cost, bps</th></tr></thead>
 <tbody>${rows.join("")}</tbody></table></div>`;
@@ -974,7 +1235,7 @@ function viewWatch(): string {
 async function fillWatch() {
   const now = snap?.t ?? Date.now() / 1000;
   await Promise.all(
-    [...document.querySelectorAll<HTMLTableRowElement>("tr[data-tk]")].map(async (tr) => {
+    [...document.querySelectorAll<HTMLElement>("[data-tk]")].map(async (tr) => {
       const tk = tr.dataset.tk!;
       try {
         const rows = (await getCsv(marketFile(tk))).filter((r) => r.t !== null && now - r.t! <= 86400 && r.mark !== null);
@@ -983,8 +1244,8 @@ async function fillWatch() {
         if (pts.length >= 2 && pts[0][1] > 0) {
           const chg = pts[pts.length - 1][1] / pts[0][1] - 1;
           const el = tr.querySelector<HTMLElement>("[data-chg]")!;
-          el.textContent = `${chg >= 0 ? "+" : ""}${(chg * 100).toFixed(2)}%`;
-          el.className = `nm ${chg > 0 ? "pos" : chg < 0 ? "neg" : ""}`;
+          el.textContent = `${chg > 0 ? "+" : chg < 0 ? "−" : ""}${Math.abs(chg * 100).toFixed(2)}%`;
+          el.className = `${el.classList.contains("mc-c") ? "mc-c" : "nm"} ${chg > 0 ? "pos" : chg < 0 ? "neg" : ""}`;
         }
       } catch {
         /* leave the dash */
@@ -1563,6 +1824,20 @@ function bindList(st: ListState, rerender: () => void) {
       }
     });
   });
+  document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) =>
+    b.addEventListener("click", () => {
+      st.map = b.dataset.view === "map";
+      commit(true);
+    }),
+  );
+  document.querySelectorAll<HTMLButtonElement>("[data-size]").forEach((b) =>
+    b.addEventListener("click", () => {
+      st.size = b.dataset.size === "vol" ? "vol" : "oi";
+      commit(true);
+    }),
+  );
+  const save = document.getElementById("heat-save") as HTMLButtonElement | null;
+  save?.addEventListener("click", () => void saveHeat(save));
   document.getElementById("card-sort")?.addEventListener("change", (ev) => {
     const [key, dir] = (ev.target as HTMLSelectElement).value.split(":");
     st.sort = key;
@@ -1960,6 +2235,8 @@ async function route() {
   const which = h === "funding" ? "funding" : h === "cost" ? "cost" : h === "about" ? "about" : h === "watch" ? "watch" : "markets";
   const sameMarkets = which === "markets" && document.querySelector(".mk-page") !== null;
   const render = () => {
+    // Redrawing the page empties it for a moment, which would throw the reader to the top.
+    const keep = which === "markets" && document.querySelector(".mk-page") ? window.scrollY : null;
     if (which === "watch") {
       app.innerHTML = shell(which, viewWatch());
       bindShell();
@@ -1973,6 +2250,9 @@ async function route() {
       const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
       if (pw && PHONE.matches) pw.open = false;
       fillPlatform();
+      fillSparks();
+      fillHeat();
+      if (keep !== null) window.scrollTo(0, keep);
     }
   };
   render();
@@ -2011,10 +2291,9 @@ async function boot() {
   // widening the window must open them (and narrowing folds them again, toggle shown).
   PHONE.addEventListener("change", (e) => {
     const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
-    if (pw) {
-      pw.open = !e.matches;
-      void route(); // cards on phones, the table on wide screens
-    }
+    if (pw) pw.open = !e.matches;
+    // Cards on phones, tables on wide screens.
+    if (pw || /^#\/?(funding|cost|watch)(\?|$)/.test(location.hash)) void route();
   });
   document.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-star]");
