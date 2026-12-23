@@ -23,11 +23,12 @@ export const CLASS_LABEL: Record<AssetClass, string> = {
   unclassified: "Unclassified",
 };
 
-export type ClassSource = "swaps-docs" | "tradfi-docs" | "preipo-docs" | "name-fund" | "name-company" | "crypto-venue" | "coingecko" | "none";
+export type ClassSource = "swaps-docs" | "tradfi-docs" | "preipo-docs" | "fx-pair" | "name-fund" | "name-company" | "crypto-venue" | "coingecko" | "none";
 export const SOURCE_LABEL: Record<ClassSource, string> = {
   "swaps-docs": "Omni swaps docs (instrument reference)",
   "tradfi-docs": "Omni TradFi perps docs (underlying table)",
   "preipo-docs": "Omni pre-IPO docs",
+  "fx-pair": "Swap ticker is a pair of currencies",
   "name-fund": "Market name says fund/ETF",
   "name-company": "Market name is a company",
   "crypto-venue": "Listed on a crypto perp venue",
@@ -57,6 +58,32 @@ const FUND = /\b(ETF|ETN|ProShares|Direxion|SPDR|iShares|Invesco|VanEck|WisdomTr
 // Company suffixes; a trailing "." is matched by the lookahead instead of \b.
 const COMPANY = /(?:^|[\s,])(Inc|Incorporated|Corporation|Corp|Company|Co|Ltd|Limited|plc|PLC|N\.V|S\.A|S\.p\.A|SE|AG|A\/S|ASA|AB|Holdings?|Group|Oyj|Oy|KGaA|Tbk|Common Stock|Class [A-C])(?=$|[\s.,)])/;
 
+// Companies whose market name carries no suffix.
+const COMPANY_NAMES = new Set(["johnson & johnson"]);
+const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "SEK", "NOK", "CNH", "CNY", "HKD", "SGD", "KRW", "INR", "MXN", "BRL", "TRY", "ZAR", "PLN"];
+/** EURUSD, GBPUSD, USDJPY: two currency codes. */
+const FX_PAIR = new RegExp(`^(${CURRENCIES.join("|")})(?!\\1)(${CURRENCIES.join("|")})$`);
+
+const alnum = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * CoinGecko's coin list as the names classify() looks up: each coin's name, the name
+ * without punctuation ("o1.exchange" is Omni's "o1 exchange"), and the id when it is
+ * also the coin's symbol (ELSA is listed there as "HeyElsa", id and symbol "elsa").
+ */
+export function coinNames(list: unknown): Set<string> {
+  const out = new Set<string>();
+  for (const c of list as { id?: unknown; symbol?: unknown; name?: unknown }[]) {
+    const name = String(c?.name ?? "").toLowerCase();
+    out.add(name);
+    out.add(alnum(name));
+    const id = String(c?.id ?? "").toLowerCase();
+    if (id && id === String(c?.symbol ?? "").toLowerCase()) out.add(id);
+  }
+  out.delete("");
+  return out;
+}
+
 export interface ClassInput {
   tk: string;
   base: string;
@@ -66,14 +93,17 @@ export interface ClassInput {
 }
 
 export function classify(m: ClassInput, cgNames?: Set<string>): [AssetClass, ClassSource] {
-  if (m.type === "swap") return SWAP_CLASS[m.base] ? [SWAP_CLASS[m.base], "swaps-docs"] : ["unclassified", "none"];
+  if (m.type === "swap") {
+    if (SWAP_CLASS[m.base]) return [SWAP_CLASS[m.base], "swaps-docs"];
+    return FX_PAIR.test(m.base) ? ["fx", "fx-pair"] : ["unclassified", "none"];
+  }
   const doc = PERP_DOCS[m.base];
   if (doc) return doc;
   const name = m.name.trim();
   if (FUND.test(name)) return ["etf", "name-fund"];
-  if (COMPANY.test(name)) return ["stock", "name-company"];
+  if (COMPANY.test(name) || COMPANY_NAMES.has(name.toLowerCase())) return ["stock", "name-company"];
   if (m.venues > 0) return ["crypto", "crypto-venue"];
-  if (cgNames && (cgNames.has(name.toLowerCase()) || cgNames.has(m.base.toLowerCase()))) return ["crypto", "coingecko"];
+  if (cgNames && (cgNames.has(name.toLowerCase()) || cgNames.has(alnum(name)) || cgNames.has(m.base.toLowerCase()))) return ["crypto", "coingecko"];
   return ["unclassified", "none"];
 }
 

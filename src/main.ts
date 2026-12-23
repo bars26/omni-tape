@@ -9,6 +9,8 @@ import { isoWeek, WEEK, type Digest, type DigestRow } from "./lib/summary.ts";
 import { costExamples, costUsd, digestText, orderUsd } from "./lib/weekly.ts";
 import { byHour, legEstimate, pairEstimate, swapPaymentUsd, trailingMean, type Side } from "./lib/calc.ts";
 import { compare, costPart, hoursText as sessionHours, livePairs, MATCH_LABEL, NOT_PAIRED, pairByKey, pairOf, PAIRS, payText, perpLeg, swapLeg, type Comparison, type CostPart, type Leg, type PairDef } from "./lib/compare.ts";
+import { highlights, HL_MIN_VOL, type Highlight } from "./lib/highlights.ts";
+import { withoutPartial } from "./lib/partial.ts";
 import { nyText } from "./lib/nytime.ts";
 import { FDV_MIN, formulaText, totalKind, totalPhrase } from "./lib/airdrop.ts";
 import { BENCH_AIRDROP, BENCH_SCANNED_THROUGH, BENCHMARKS, benchMcap, breakEvenFdv, coreError, costPerPoint, DEFAULT_TOTAL_POINTS, dropErrors, effectiveBps, FDV_MAX, fdvFromSlider, fdvLabel, isOutlier, MIN_POINTS, REG_DEADLINE, TGE_CUTOFF, tgeFloat, FLOAT_UNSPECIFIED, timeLeftLabel, parseNum, perPoint, pinAuto, pointsLabel, readDrop, SCENARIOS, sharePctLabel, shareLabel, sliderFromFdv, targetNeed, totalLabel, writeDrop, type DropErrors, type DropField, type DropState } from "./lib/airdrop.ts";
@@ -451,10 +453,69 @@ function newBand(fresh: MarketRow[]): string {
     .join("")}<a href="#/?new=1" class="muted small">all new →</a></div>`;
 }
 
+// ---------- today's standouts and the Arc notice (markets page) ----------
+
+function highlightBand(): string {
+  if (!snap) return "";
+  const h = highlights(snap.markets);
+  const card = (title: string, why: string, rows: Highlight[], fmt: (v: number) => string, href: string) =>
+    rows.length
+      ? `<section class="hl-card"><h3 title="${esc(why)}">${title}</h3><ol>${rows
+          .map((r) => `<li><a href="#/m/${encodeURIComponent(r.tk)}" title="${esc(r.name)}">${esc(r.tk)}</a><b class="${r.value > 0 ? "pos" : "neg"}">${fmt(r.value)}</b></li>`)
+          .join("")}</ol><a class="hl-all" href="${href}">See all →</a></section>`
+      : "";
+  const vol = `vol=${HL_MIN_VOL}`;
+  const cards = [
+    card("Top gainers", "Largest rise in mark price over the last 24 hours", h.up, (v) => chg(v, 1), `#/?${vol}&sort=chg24&dir=desc`),
+    card("Top losers", "Largest fall in mark price over the last 24 hours", h.down, (v) => chg(v, 1), `#/?${vol}&sort=chg24&dir=asc`),
+    card("Open interest rising", "Largest growth in total open interest over the last 24 hours; markets with at least $1M open now and $250K a day ago", h.oi, (v) => chg(v, 0), `#/?${vol}&sort=oi24&dir=desc`),
+    card("Widest funding gaps", "Omni's next funding rate minus the median of the other venues, annualized", h.gap, (v) => chg(v, 1), "#/funding"),
+  ].join("");
+  return cards ? `<section class="hl" aria-label="Last 24 hours on Omni"><div class="hl-head"><h2>Last 24 hours on Omni</h2><span class="muted">markets with at least ${usd(HL_MIN_VOL).replace(".00", "")} 24h volume</span></div><div class="hl-cards">${cards}</div></section>` : "";
+}
+
+/** Variational, 22 Dec 2026: Omni moves to Arc. Update the text when the migration steps are published. */
+const ARC_POST = "https://www.variational.io/blog/circle-partnership";
+const ARC_KEY = "omnitape:arc-notice-1"; // raise the number when the text changes, so it shows again
+function arcNotice(): string {
+  try {
+    if (localStorage.getItem(ARC_KEY)) return "";
+  } catch {
+    /* storage unavailable: just show it */
+  }
+  return `<aside class="notice" id="arc-notice"><div><b>Omni is moving to Arc.</b> Variational <a href="${ARC_POST}" target="_blank" rel="noopener">announced it on 22 December 2026</a>: new accounts start settling on Arc in the coming weeks, and existing users will get a migration process later. As of 23 December it had not published any migration steps; when it does, follow them only from variational.io.</div><button type="button" id="arc-close" aria-label="Hide this notice" title="Hide">×</button></aside>`;
+}
+
+/** Phones: one compact card per market instead of a 13-column table. */
+function marketCard(m: MarketRow): string {
+  const c = m.d24?.mark;
+  return `<li class="mcard">${star(m.tk)}<div class="mc-l"><a href="#/m/${encodeURIComponent(m.tk)}" class="tk">${esc(m.tk)}</a>${newTag(m)}<div class="mc-s">${CLASS_ONE[clsOf(m)]} · ${esc(m.name.replace(/^Swap on /, ""))}</div></div>
+<div class="mc-r"><div><b>${price(m.mark)}</b> <span class="mc-c ${c === null || c === undefined ? "muted" : c > 0 ? "pos" : c < 0 ? "neg" : ""}">${chg(c)}</span></div><div class="mc-s">Vol ${usd(m.vol)} · Fund. ${apr(m.fNext)}</div></div></li>`;
+}
+
+const CARD_SORTS: [key: string, dir: 1 | -1, label: string][] = [
+  ["vol", -1, "Highest volume"],
+  ["chg24", -1, "Biggest gain, 24 h"],
+  ["chg24", 1, "Biggest fall, 24 h"],
+  ["oi", -1, "Largest open interest"],
+  ["oi24", -1, "Open interest rising"],
+  ["f", -1, "Highest funding"],
+  ["f", 1, "Lowest funding"],
+  ["imp", 1, "Cheapest to buy $100K"],
+  ["tk", 1, "Name, A to Z"],
+];
+/** The cards have no column headers to click, so phones get the sort as a menu. */
+function cardSort(): string {
+  const cur = `${list.sort}:${list.dir}`;
+  const known = CARD_SORTS.some(([k, d]) => `${k}:${d}` === cur);
+  return `<label class="card-sort">Sort <select id="card-sort">${known ? "" : `<option value="${cur}" selected>Custom</option>`}${CARD_SORTS.map(([k, d, l]) => `<option value="${k}:${d}" ${`${k}:${d}` === cur ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+}
+
 function viewMarkets(): string {
   readList();
   const rows = filtered(list);
-  const body = rows
+  const phone = PHONE.matches;
+  const body = phone ? "" : rows
     .slice(0, 400)
     .map((m) => {
       const ls = longShare(m);
@@ -476,14 +537,16 @@ function viewMarkets(): string {
     })
     .join("");
   const fresh = (snap?.markets ?? []).filter((m) => m.listed).sort((a, b) => b.listed! - a.listed!);
-  return `<div class="mk-page">
+  return `<div class="mk-page${list.q ? " searching" : ""}">
+${arcNotice()}
 <div class="mk-find">${controls(list, "list")}<a href="#/watch" class="chip-link watch-link">★ Watchlist${watch.size ? ` (${watch.size})` : ""}</a></div>
 <details class="pwrap" id="pwrap" open><summary>Platform charts: TVL, open interest, volume</summary><section class="platform" id="platform"></section></details>
+${highlightBand()}
 ${newBand(fresh)}
 ${classBar()}
 ${tradfiSummary(rows)}
 <p class="count">${rows.length} market${rows.length === 1 ? "" : "s"}${rows.length > 400 ? " (first 400 shown)" : ""}${list.fresh ? " · new = first seen on Omni Tape in the last 7 days (Omni publishes no listing date)" : ""}</p>
-<div class="table-wrap"><table>
+${phone ? `${cardSort()}<ul class="mcards">${rows.slice(0, 400).map(marketCard).join("")}</ul>` : `<div class="table-wrap"><table>
 <thead><tr>
   ${th(list, "tk", "Market", "", "")}
   ${th(list, "cls", "Class", "Asset class, from Omni's docs or the market's name (see Sources)", "")}
@@ -498,7 +561,7 @@ ${tradfiSummary(rows)}
   ${th(list, "med", "Elsewhere", "Median annualized funding on Hyperliquid, dYdX, Binance, Bybit and Lighter")}
   ${th(list, "spread", "Spread", "Base bid/ask spread in basis points")}
   ${th(list, "imp", "Buy $100K, bps", "Price impact of buying $100K on Omni: its indicative $100K ask versus mid, in basis points (1 bps = $10 on $100K). Buy side only; selling and the round trip are on the Trade cost page.")}
-</tr></thead><tbody>${body}</tbody></table></div>
+</tr></thead><tbody>${body}</tbody></table></div>`}
 </div>`;
 }
 
@@ -601,8 +664,8 @@ ${row("New · 7d", "Omni Tape's own archive (" + raw("listings.json") + ")", "Om
 <p>Omni's API has no asset-class field, so each market gets one from a short list of rules, in this order, kept in ${raw("classes.json")} with the rule that set it. Contract type (perp or swap) is a separate filter.</p>
 <ol>
 <li><b>Omni's docs:</b> the ${doc("omni/trading/swaps#instrument-reference", "swaps instrument reference")} (commodities, indices, FX), the ${doc("omni/trading/tradfi", "TradFi perps underlying table")} (BZ, CL, COPPER, NATGAS, XAU, XAG, XPD, XPT, US500) and the ${doc("omni/trading/pre-ipo-perpetuals", "pre-IPO page")} (OPENAI, ANT).</li>
-<li><b>The market's name:</b> fund wording (ETF, iShares, SPDR, ProShares, Direxion, Invesco…) means an ETF; a company suffix (Inc., Corp., Ltd, plc, N.V., Holdings…) means a stock.</li>
-<li><b>Crypto evidence:</b> listed on a crypto perp venue we read, or its name matches a coin on <a href="https://docs.coingecko.com/reference/coins-list" target="_blank" rel="noopener">CoinGecko's coin list</a>.</li>
+<li><b>The market's name:</b> fund wording (ETF, iShares, SPDR, ProShares, Direxion, Invesco…) means an ETF; a company suffix (Inc., Corp., Ltd, plc, N.V., Holdings…) or a company listed by hand because its name has none (Johnson &amp; Johnson) means a stock. A swap whose ticker is two currency codes (GBPUSD) is FX.</li>
+<li><b>Crypto evidence:</b> listed on a crypto perp venue we read, or its name or ticker matches a coin on <a href="https://docs.coingecko.com/reference/coins-list" target="_blank" rel="noopener">CoinGecko's coin list</a>.</li>
 <li>Anything else is <b>Unclassified</b> and shows only under All.</li>
 </ol>
 <p>Now: ${[...bySrc.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(SOURCE_LABEL[k as ClassSource] ?? k)} ${n}`).join(" · ")}. TradFi volume share = the matching markets' 24h volume ÷ the sum of all markets' 24h volume in the same snapshot.</p>
@@ -634,6 +697,7 @@ function viewAbout(): string {
 <h2>Limits</h2>
 <ul>
 <li>A missing value means the source did not report it; it is never filled with zero.</li>
+<li>Omni's API sometimes leaves out part of its market list. Such an answer is asked for again and, if still partial, not recorded; the one stored before this check (21 Dec 2026, 22:00 UTC) is in the CSVs but left out of the platform charts.</li>
 <li>Omni swaps (indices, commodities) are not compared with other venues.</li>
 <li>Trade cost: Omni's quotes are indicative, not firm. Hyperliquid shows only 20 price levels at full precision; when that cannot fill $100K the cost is read from its grouped book, whose prices are rounded away from mid, so it can overstate the cost slightly but never understate it. "Thin" means even the grouped book could not fill the size. Fees are base tier (Hyperliquid 4.5 bps taker) and standard account (Lighter 0).</li>
 <li>Unofficial and unaffiliated. Not trading advice.</li>
@@ -725,7 +789,7 @@ async function fillPlatform() {
   if (!host) return;
   let rows: HistRow[] = [];
   try {
-    rows = await getCsv("platform.csv");
+    rows = withoutPartial(await getCsv("platform.csv"));
   } catch {
     host.remove();
     return;
@@ -1499,6 +1563,28 @@ function bindList(st: ListState, rerender: () => void) {
       }
     });
   });
+  document.getElementById("card-sort")?.addEventListener("change", (ev) => {
+    const [key, dir] = (ev.target as HTMLSelectElement).value.split(":");
+    st.sort = key;
+    st.dir = dir === "1" ? 1 : -1;
+    commit(false);
+  });
+  // "See all" filters the table below the cards: bring it into view as well.
+  document.querySelectorAll<HTMLAnchorElement>(".hl-all").forEach((a) =>
+    a.addEventListener("click", () => {
+      if (!a.getAttribute("href")!.startsWith("#/?")) return;
+      if (a.getAttribute("href") === location.hash) showList();
+      else jumpToList = true;
+    }),
+  );
+  document.getElementById("arc-close")?.addEventListener("click", () => {
+    document.getElementById("arc-notice")?.remove();
+    try {
+      localStorage.setItem(ARC_KEY, "1");
+    } catch {
+      /* private mode: it comes back next time */
+    }
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-sort]").forEach((b) =>
     b.addEventListener("click", () => {
       const key = b.dataset.sort!;
@@ -1830,6 +1916,8 @@ function bindDrop() {
 function dataWarn(): string {
   return !dataLoading && loadError ? `<p class="warn">Market data did not load (${esc(loadError)}). The calculator works; only the automatic spread is unavailable, so enter your own cost per fill.</p>` : "";
 }
+let jumpToList = false;
+const showList = () => document.querySelector(".clsbar")?.scrollIntoView({ block: "start" });
 const onVarPage = () => /^#\/?var(\?|$)/.test(location.hash);
 
 async function route() {
@@ -1888,7 +1976,9 @@ async function route() {
     }
   };
   render();
-  if (!sameMarkets) window.scrollTo(0, 0); // filter changes and Back/Forward keep the reader's place
+  if (jumpToList) showList();
+  else if (!sameMarkets) window.scrollTo(0, 0); // filter changes and Back/Forward keep the reader's place
+  jumpToList = false;
 }
 
 async function boot() {
@@ -1921,7 +2011,10 @@ async function boot() {
   // widening the window must open them (and narrowing folds them again, toggle shown).
   PHONE.addEventListener("change", (e) => {
     const pw = document.getElementById("pwrap") as HTMLDetailsElement | null;
-    if (pw) pw.open = !e.matches;
+    if (pw) {
+      pw.open = !e.matches;
+      void route(); // cards on phones, the table on wide screens
+    }
   });
   document.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-star]");

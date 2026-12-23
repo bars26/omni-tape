@@ -3,6 +3,7 @@
 
 import { costCheck, pairByKey, type CostCheck } from "./compare.ts";
 import { persistence, type HistRow } from "./history.ts";
+import { withoutPartial } from "./partial.ts";
 import type { Change, MarketRow, Platform } from "./types.ts";
 import type { VenueVolumes } from "./venues.ts";
 
@@ -198,8 +199,9 @@ export function buildDigest({ now, markets, history, platformRows, listings, top
   const byAbs = (a: DigestRow, b: DigestRow) => Math.abs(b.value) - Math.abs(a.value);
   const plat = (r: HistRow | null): Platform | null =>
     r ? { vol24: r.vol24 ?? null, cumVol: r.cumVol ?? null, tvl: r.tvl ?? null, oi: r.oi ?? null, markets: r.markets ?? 0 } : null;
-  const pNow = rowNear(platformRows, now, 3600);
-  const pThen = rowNear(platformRows, Math.max(from, now - WEEK), 3 * 3600);
+  const fullRows = withoutPartial(platformRows);
+  const pNow = rowNear(fullRows, now, 3600);
+  const pThen = rowNear(fullRows, Math.max(from, now - WEEK), 3 * 3600);
 
   return {
     t: now,

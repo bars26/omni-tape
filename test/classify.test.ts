@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, updateClasses, type ClassInput } from "../src/lib/classify.ts";
+import { classify, coinNames, updateClasses, type ClassInput } from "../src/lib/classify.ts";
 
 const mk = (tk: string, name: string, venues = 0, type: "perp" | "swap" = "perp"): ClassInput => ({ tk, base: tk.replace(/-(PERP|SWAP)$/, ""), type, name, venues });
 
@@ -25,6 +25,24 @@ describe("asset classes", () => {
     expect(classify(mk("GIGGLE-PERP", "Giggle Fund"), new Set(["giggle fund"]))).toEqual(["crypto", "coingecko"]);
     expect(classify(mk("DIA-PERP", "DIA", 2))).toEqual(["crypto", "crypto-venue"]);
     expect(classify(mk("BTC-PERP", "Bitcoin", 5))).toEqual(["crypto", "crypto-venue"]);
+  });
+});
+
+describe("markets that used to stay unclassified", () => {
+  it("reads currency pairs and hand-listed companies", () => {
+    expect(classify(mk("GBPUSD-SWAP", "Swap on Great British Pounds", 0, "swap"))).toEqual(["fx", "fx-pair"]);
+    expect(classify(mk("USDUSD-SWAP", "x", 0, "swap"))[0]).toBe("unclassified");
+    expect(classify(mk("JNJ-PERP", "Johnson & Johnson"))).toEqual(["stock", "name-company"]);
+  });
+  it("matches CoinGecko names without punctuation, and ids that equal the symbol", () => {
+    const cg = coinNames([
+      { id: "o1-exchange", symbol: "o", name: "o1.exchange" },
+      { id: "elsa", symbol: "elsa", name: "HeyElsa" },
+      { id: "cross-the-ages", symbol: "cta", name: "Cross The Ages" },
+    ]);
+    expect(classify(mk("O-PERP", "o1 exchange"), cg)).toEqual(["crypto", "coingecko"]);
+    expect(classify(mk("ELSA-PERP", "Elsa"), cg)).toEqual(["crypto", "coingecko"]);
+    expect(classify(mk("CROSS-PERP", "CROSS"), cg)[0]).toBe("unclassified"); // no such coin: not guessed
   });
 });
 

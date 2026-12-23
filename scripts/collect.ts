@@ -7,15 +7,16 @@
 
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { OMNI_STATS_URL } from "../src/lib/omni.ts";
 import { DYDX_URL, dydxVolume, HL_URL, hlCoinNames, hlVolume, LIGHTER_DETAILS_URL, LIGHTER_URL, lighterVolume, normalizeSymbol, parseDydx, parseHyperliquid, parseLighterAggregate, type FundingMap, type VenueVolumes } from "../src/lib/venues.ts";
 import { bookCost, midOf, parseHlBook, TAKER_FEE } from "../src/lib/cost.ts";
 import { buildSnapshot } from "../src/lib/snapshot.ts";
+import { isPartial, missingMarkets } from "../src/lib/partial.ts";
+import { OMNI_STATS_URL, parseOmniStats } from "../src/lib/omni.ts";
 import { appendAndCompact, MARKET_COLS, marketFile, marketToCsvRow, parseCsv, persistence, PLATFORM_COLS, platformToCsvRow } from "../src/lib/history.ts";
 import type { Snapshot, Venue } from "../src/lib/types.ts";
 import { buildDigest, change, DAY, newListings, updateListings, type Listings } from "../src/lib/summary.ts";
 import type { HistRow } from "../src/lib/history.ts";
-import { updateClasses, type ClassCache } from "../src/lib/classify.ts";
+import { coinNames, updateClasses, type ClassCache } from "../src/lib/classify.ts";
 import { parseFdvEvent, parseLaunchEvent, PM_API, PM_FDV_SLUG, PM_LAUNCH_SLUG, type Polymarket } from "../src/lib/polymarket.ts";
 
 const COINGECKO_LIST = "https://api.coingecko.com/api/v3/coins/list"; // public, no key
@@ -109,12 +110,32 @@ async function main() {
   if (!dir) throw new Error("usage: node scripts/collect.ts <dataDir>");
   const t = Math.floor(Date.now() / 1000);
 
+  // A partial answer from Omni is asked for again; if it stays partial the snapshot is
+  // skipped and the last full one stays up (see partial.ts for when it is believed).
+  const before = JSON.parse((await readText(join(dir, "latest.json"))) || "null") as Snapshot | null;
+  const omniStats = async (): Promise<unknown> => {
+    for (let i = 0; ; i++) {
+      const raw = await fetchJson(OMNI_STATS_URL, {}, 8);
+      const got = parseOmniStats(raw).markets;
+      if (!isPartial(before, got, t)) return raw;
+      const gone = missingMarkets(before!.markets, got);
+      console.warn(`partial Omni answer: ${got.length} markets, ${gone.length} missing (${gone.slice(0, 8).join(", ")}${gone.length > 8 ? ", …" : ""})`);
+      if (i >= 2) return null;
+      await sleep(20_000);
+    }
+  };
+
   const [omniRaw, hlRaw, dydxRaw, agg] = await Promise.all([
-    fetchJson(OMNI_STATS_URL, {}, 8),
+    omniStats(),
     venue(hlPost({ type: "metaAndAssetCtxs" })),
     venue(fetchJson(DYDX_URL)),
     venue(fetchJson(LIGHTER_URL).then(parseLighterAggregate)),
   ]);
+
+  if (omniRaw === null) {
+    console.warn("snapshot skipped: Omni's market list stayed partial");
+    return;
+  }
 
   const hl = hlRaw instanceof Error ? hlRaw : await venue(Promise.resolve().then(() => parseHyperliquid(hlRaw)));
   const dydx = dydxRaw instanceof Error ? dydxRaw : await venue(Promise.resolve().then(() => parseDydx(dydxRaw)));
@@ -171,7 +192,7 @@ async function main() {
     JSON.parse((await readText(cPath)) || "null") as ClassCache | null,
     snap.markets.map((m) => ({ tk: m.tk, base: m.base, type: m.type, name: m.name, venues: Object.keys(m.v).length })),
     t,
-    async () => new Set(((await fetchJson(COINGECKO_LIST, {}, 2)) as { name?: unknown }[]).map((c) => String(c?.name ?? "").toLowerCase())),
+    async () => coinNames(await fetchJson(COINGECKO_LIST, {}, 2)),
   );
   for (const m of snap.markets) [m.cls, m.cs] = classes.m[m.tk] ?? ["unclassified", "none"];
   await write(cPath, JSON.stringify(classes));
