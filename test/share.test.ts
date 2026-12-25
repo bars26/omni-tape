@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cardSvg, cleanTicker, sharePage, sharePath, shareText } from "../src/lib/card.ts";
 import { pageName } from "../src/lib/visits.ts";
 import type { MarketRow } from "../src/lib/types.ts";
-import { dropErrors, dropsUntil, readDrop, totalAt, totalKind, totalPhrase, validTge, writeDrop, DEFAULT_TOTAL_POINTS } from "../src/lib/airdrop.ts";
+import { dropErrors, dropsUntil, readDrop, TGE_DATE, totalAt, totalKind, totalPhrase, validTge, writeDrop, DEFAULT_TOTAL_POINTS } from "../src/lib/airdrop.ts";
 
 const m = {
   tk: "BTC-PERP", base: "BTC", type: "perp", name: "Bitcoin", mark: 47091.55, vol: 466e6, oiL: 48e6, oiS: 39e6, fNext: 0.1095, fLast: 0.1, intS: 28800,
@@ -43,25 +43,25 @@ describe("visit counts", () => {
 });
 
 describe("TGE date", () => {
-  it("counts Friday drops up to the day, and stops with 2026 unless told otherwise", () => {
+  it("counts Friday drops up to the day, and stops with the final drop on 15 Jan 2027", () => {
     expect(dropsUntil("2026-11-13")).toBe(0);
     expect(dropsUntil("2026-12-24")).toBe(5);
     expect(dropsUntil("2026-12-25")).toBe(6);
-    expect(totalAt("2026-12-31")).toBe(DEFAULT_TOTAL_POINTS);
+    expect(dropsUntil("2027-01-14")).toBe(8);
+    expect(dropsUntil("2027-01-15")).toBe(9);
+    expect(totalAt(TGE_DATE)).toBe(DEFAULT_TOTAL_POINTS);
     expect(totalAt("2027-03-31")).toBe(DEFAULT_TOTAL_POINTS);
-    expect(dropsUntil("2027-01-01", true)).toBe(7);
-    expect(totalAt("2027-01-29", true)).toBe(10.2e6 + 11 * 150_000);
   });
   it("rejects days that do not exist or fall outside the range", () => {
     for (const d of ["2027-02-30", "2026-11-12", "2029-01-01", "soon", "2027-1-1"]) expect(validTge(d)).toBe(false);
     expect(dropErrors({ ...readDrop(""), tge: "2027-02-30" }).tge).toBeTruthy();
   });
   it("survives a link and names the date in the result", () => {
-    const st = { ...readDrop(""), tge: "2027-01-29", cont: true, total: totalAt("2027-01-29", true) };
+    const st = { ...readDrop(""), tge: "2027-01-29", total: totalAt("2027-01-29") };
     expect(readDrop(writeDrop(st))).toEqual(st);
     expect(readDrop("tge=2027-01-29&cont=1").total).toBe(st.total);
-    expect(totalPhrase(st.total, st.tge, st.cont)).toBe("an estimated 11.85M total points at TGE on 29 Jan 2027, weekly drops continuing");
-    expect(totalKind(12e6, st.tge, st.cont)).toBe("custom");
+    expect(totalPhrase(st.total, st.tge)).toBe("an estimated 11.55M total points at TGE on 29 Jan 2027");
+    expect(totalKind(12e6, st.tge)).toBe("custom");
     expect(writeDrop(readDrop(""))).not.toContain("tge");
   });
 });

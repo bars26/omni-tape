@@ -18,14 +18,14 @@ const DOCS = "https://docs.variational.io";
 const doc = (id: string, title: string, path: string, hint: string): WatchSource => ({ id, title, url: `${DOCS}/${path}.md`, page: `${DOCS}/${path}`, hint, kind: "text" });
 
 export const WATCH_SOURCES: WatchSource[] = [
-  doc("var-token", "$VAR token page", "token/usdvar", "Tokenomics split (32/18/50), unlocks and TGE timing: DEFAULT_SHARE, TEAM_LOCKED and the Assumptions text on #/var."),
+  doc("var-token", "$VAR token page", "token/usdvar", "Tokenomics split (32/18/20/30), unlocks and the TGE date: OFFICIAL_SPLIT, TGE_DATE and the Assumptions text on #/var."),
   doc(
     "airdrop-terms",
     "VAR Airdrop Terms and Conditions",
     "token/airdrop-terms-and-conditions",
     "Registration deadline, the TGE-wave cutoff, eligibility and restricted regions: REG_DEADLINE, TGE_CUTOFF and the registration box on #/var.",
   ),
-  doc("points", "Points", "omni/rewards/points", "Weekly points, end date and boosts: DEFAULT_TOTAL_POINTS and the Assumptions text on #/var."),
+  doc("points", "Points", "omni/rewards/points", "Weekly points, the final drop, the published total and boosts: DROPS_END, DEFAULT_TOTAL_POINTS and the Assumptions text on #/var."),
   doc("fees", "Fees", "omni/trading/fees", "Omni's fee model behind the trade-cost numbers and the calculator."),
   doc("funding", "Funding Rates", "omni/trading/funding-rates", "Funding intervals and sign convention used by the collector and the calculator."),
   // Compared as the set of pages, so a layout change in the file (GitBook nested it on 2026-12-08) is not reported.
@@ -139,5 +139,5 @@ ${fence}`;
 ${parts.join("\n\n")}
 
 ---
-If a TGE-wave registration cutoff or a TGE date was announced, set \`TGE_CUTOFF\` in \`src/lib/airdrop.ts\` and update the registration box. Close this issue once the site matches.`;
+If a date moved, update \`TGE_CUTOFF\`, \`DROPS_END\`, \`TGE_DATE\` or \`REG_DEADLINE\` in \`src/lib/airdrop.ts\` and update the registration box. Close this issue once the site matches.`;
 }

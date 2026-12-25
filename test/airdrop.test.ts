@@ -4,6 +4,8 @@ import {
   benchMcap,
   isOutlier,
   REG_DEADLINE,
+  regWindow,
+  TGE_CUTOFF,
   tgeFloat,
   timeLeft,
   timeLeftLabel,
@@ -223,7 +225,7 @@ describe("benchmarks", () => {
   it("are consistent and put launch days first", () => {
     for (const b of BENCHMARKS) expect(b.fdv).toBeCloseTo(b.price * 1e9);
     expect(BENCHMARKS.slice(0, 2).map((b) => b.label)).toEqual(["Launch day close", "Launch day close"]);
-    expect(DEFAULT_TOTAL_POINTS).toBe(10.2e6 + 6 * 150_000);
+    expect(DEFAULT_TOTAL_POINTS).toBe(10.2e6 + 9 * 150_000);
   });
   it("show market cap where circulating supply is known and tag only the HYPE peak", () => {
     const peak = BENCHMARKS.find((b) => b.token === "HYPE" && b.label === "Highest close")!;
@@ -280,10 +282,17 @@ describe("registration and supply at TGE", () => {
     expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE - 90 * 60_000)).toBe("1 h 30 min");
     expect(timeLeftLabel(REG_DEADLINE, REG_DEADLINE)).toBe("closed");
   });
-  it("gives a day-one float example only for the official 32% split (32% to 32% + 18%)", () => {
-    expect(tgeFloat(0.32)).toEqual({ lo: 0.32, hi: 0.5 });
-    expect(tgeFloat(readDrop("share=32").share)).toEqual({ lo: 0.32, hi: 0.5 });
-    expect(tgeFloat(0.25)).toBeNull(); // not 25-50%: the reserve alone would make it 43%
+  it("moves from the TGE window to the follow-up window to closed at the announced times", () => {
+    expect(new Date(TGE_CUTOFF).toISOString()).toBe("2027-01-07T00:00:00.000Z");
+    expect(regWindow(TGE_CUTOFF - 1)).toBe("first");
+    expect(regWindow(TGE_CUTOFF)).toBe("second");
+    expect(regWindow(REG_DEADLINE - 1)).toBe("second");
+    expect(regWindow(REG_DEADLINE)).toBe("closed");
+  });
+  it("gives a day-one float example only for the official 32% split (the 32% airdrop)", () => {
+    expect(tgeFloat(0.32)).toEqual({ lo: 0.32, hi: 0.32 });
+    expect(tgeFloat(readDrop("share=32").share)).toEqual({ lo: 0.32, hi: 0.32 });
+    expect(tgeFloat(0.25)).toBeNull();
     expect(tgeFloat(0.6)).toBeNull(); // not 60% trading next to 50% locked
     expect(tgeFloat(NaN)).toBeNull();
     expect(tgeFloat(0)).toBeNull();

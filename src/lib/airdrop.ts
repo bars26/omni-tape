@@ -6,13 +6,15 @@
 // validates both, and writeDrop() writes every number at full precision.
 
 // At least 10.2M after the 13 Nov 2026 drop (BeInCrypto, 19 Nov 2026), plus the
-// official 150K on each of the six Fridays left in 2026 (20 Nov - 25 Dec).
-export const DEFAULT_TOTAL_POINTS = 11_100_000;
+// official 150K on each of the nine Fridays up to the final drop (20 Nov - 15 Jan).
+export const DEFAULT_TOTAL_POINTS = 11_550_000;
 export const COUNTED_POINTS = 10_200_000; // after the drop of COUNTED_AT, the count above
 export const COUNTED_AT = "2026-11-13";
 export const WEEKLY_POINTS = 150_000;
-/** The points docs end the weekly drops "no later than the end of Q4 2026". */
-export const DROPS_END = "2026-12-31";
+/** The final points distribution: 15 Jan 2027, 00:00 UTC (announced 24 Dec 2026). */
+export const DROPS_END = "2027-01-15";
+/** Official TGE day (announced 24 Dec 2026). */
+export const TGE_DATE = "2027-01-20";
 export const TGE_MAX = "2028-12-31";
 /** Variational's Series B, announced 18 Nov 2026: a company valuation, not a token FDV. */
 export const SERIES_B = 1.5e9;
@@ -80,17 +82,16 @@ export function validTge(d: string): boolean {
 
 /**
  * Weekly drops (Fridays, 00:00 UTC) after the counted total, up to and including
- * the TGE day. Variational's docs end them with 2026; its announcement says "until
- * TGE". So a later TGE adds nothing unless `cont` says the drops go on.
+ * the TGE day. The last one is on DROPS_END, so a later TGE adds nothing.
  */
-export function dropsUntil(tge: string, cont = false): number {
+export function dropsUntil(tge: string): number {
   if (!validTge(tge)) return NaN;
-  const end = !cont && tge > DROPS_END ? DROPS_END : tge;
+  const end = tge > DROPS_END ? DROPS_END : tge;
   return Math.floor((dayMs(end) - dayMs(COUNTED_AT)) / (7 * 86_400_000)); // COUNTED_AT is itself a Friday
 }
 
-export function totalAt(tge: string, cont = false): number {
-  return COUNTED_POINTS + WEEKLY_POINTS * dropsUntil(tge, cont);
+export function totalAt(tge: string): number {
+  return COUNTED_POINTS + WEEKLY_POINTS * dropsUntil(tge);
 }
 
 /** "2027-01-29" -> "29 Jan 2027" */
@@ -170,7 +171,6 @@ export interface DropState {
   cbps: number | null; // one-way cost the user typed; null = use the automatic one, 0 = free
   abps: number | null; // automatic cost pinned when the scenario was first computed or shared
   tge?: string | null; // TGE day the total was worked out for; null = none chosen
-  cont?: boolean; // weekly drops go on after 2026, until that day
 }
 
 const FIELDS = ["pts", "total", "share", "fdv", "target", "vol", "cbps", "tge"] as const;
@@ -198,7 +198,7 @@ export function readDrop(query: string): DropState {
   const tge = q.get("tge") || null;
   return {
     points: val("pts", DEFAULT_POINTS),
-    total: val("total", tge && validTge(tge) ? totalAt(tge, q.get("cont") === "1") : DEFAULT_TOTAL_POINTS),
+    total: val("total", tge && validTge(tge) ? totalAt(tge) : DEFAULT_TOTAL_POINTS),
     share: shareRaw === null ? DEFAULT_SHARE : shareRaw / 100,
     fdv: val("fdv", DEFAULT_FDV),
     target: parseNum(q.get("target")) ?? 0, // optional fields: blank means none
@@ -206,7 +206,6 @@ export function readDrop(query: string): DropState {
     cbps: parseNum(q.get("cbps")),
     abps: abps !== null && abps >= 0 && abps <= MAX_BPS ? abps : null,
     tge,
-    cont: q.get("cont") === "1",
   };
 }
 
@@ -218,7 +217,6 @@ export function writeDrop(st: DropState): string {
   if (st.cbps !== null) q.set("cbps", String(st.cbps));
   else if (st.vol > 0 && st.abps !== null) q.set("abps", String(st.abps));
   if (st.tge) q.set("tge", st.tge);
-  if (st.tge && st.cont) q.set("cont", "1");
   return q.toString();
 }
 
@@ -327,8 +325,13 @@ export const BENCH_AIRDROP: Record<Benchmark["token"], number> = { HYPE: 0.31, L
 
 /** Final registration deadline (Airdrop Terms 3.C, 1 Dec 2026): unregistered allocations are forfeited. */
 export const REG_DEADLINE = Date.UTC(2027, 1, 27, 0, 0, 0);
-/** Cutoff for the TGE wave; null until Variational announces it (promised "in the coming weeks"). */
-export const TGE_CUTOFF: number | null = null;
+/** Register and sign before this to get VAR at TGE; later sign-ups are paid on 1 March 2027. */
+export const TGE_CUTOFF = Date.UTC(2027, 0, 7, 0, 0, 0);
+
+/** Which registration window is open: "first" (tokens at TGE), "second" (follow-up distribution) or none. */
+export function regWindow(now: number): "first" | "second" | "closed" {
+  return now < TGE_CUTOFF ? "first" : now < REG_DEADLINE ? "second" : "closed";
+}
 
 /** Days, hours and minutes left until `t`, or null once it has passed. */
 export function timeLeft(t: number, now: number): { days: number; hours: number; mins: number } | null {
@@ -345,20 +348,20 @@ export function timeLeftLabel(t: number, now: number): string {
 }
 
 /** The official VAR split (docs.variational.io/token/usdvar). */
-export const OFFICIAL_SPLIT = { genesis: 0.32, ecosystem: 0.18, team: 0.5 } as const;
-export const TEAM_LOCKED = OFFICIAL_SPLIT.team;
+export const OFFICIAL_SPLIT = { genesis: 0.32, ecosystem: 0.18, team: 0.2, investors: 0.3 } as const;
+/** Team and investor tokens, locked for 12 months after TGE. */
+export const TEAM_LOCKED = OFFICIAL_SPLIT.team + OFFICIAL_SPLIT.investors;
 
 /**
- * Day-one circulating supply, as a conditional example, only for the official
- * split: the 32% genesis airdrop is fully unlocked (all of it trading is the low
- * end), the 18% ecosystem reserve is released at the Foundation's discretion
- * (all of it released too is the high end, 32 + 18 = 50%), and the 50% for team
- * and investors is locked for 12 months. Any other airdrop share is the reader's
- * own scenario with no circulating-supply assumption, so this returns null.
+ * Day-one circulating supply, as an example, only for the official split: the
+ * 32% genesis airdrop, fully unlocked. Variational adds "a small portion" of the
+ * ecosystem tokens for liquidity without giving a number, and late sign-ups get
+ * theirs on 1 March, so the real figure can sit a little to either side. Any
+ * other airdrop share is the reader's own scenario, so this returns null.
  */
 export function tgeFloat(share: number): { lo: number; hi: number } | null {
   if (!(Math.abs(share - OFFICIAL_SPLIT.genesis) < 1e-12)) return null;
-  return { lo: OFFICIAL_SPLIT.genesis, hi: OFFICIAL_SPLIT.genesis + OFFICIAL_SPLIT.ecosystem };
+  return { lo: OFFICIAL_SPLIT.genesis, hi: OFFICIAL_SPLIT.genesis };
 }
 export const FLOAT_UNSPECIFIED = "Day-one circulating supply is unspecified in this scenario";
 
@@ -372,16 +375,16 @@ export const FLOAT_UNSPECIFIED = "Day-one circulating supply is unspecified in t
 // - a custom total: whatever the reader types.
 
 export type TotalKind = "estimate" | "custom";
-export function totalKind(total: number, tge?: string | null, cont?: boolean): TotalKind {
-  return total === (tge && validTge(tge) ? totalAt(tge, cont) : DEFAULT_TOTAL_POINTS) ? "estimate" : "custom";
+export function totalKind(total: number, tge?: string | null): TotalKind {
+  return total === (tge && validTge(tge) ? totalAt(tge) : DEFAULT_TOTAL_POINTS) ? "estimate" : "custom";
 }
-export function totalPhrase(total: number, tge?: string | null, cont?: boolean): string {
-  if (totalKind(total, tge, cont) === "custom") return `a custom total of ${totalLabel(total)} points`;
-  const on = tge && validTge(tge) ? ` on ${dayLabel(tge)}${cont && tge > DROPS_END ? ", weekly drops continuing" : ""}` : "";
+export function totalPhrase(total: number, tge?: string | null): string {
+  if (totalKind(total, tge) === "custom") return `a custom total of ${totalLabel(total)} points`;
+  const on = tge && validTge(tge) ? ` on ${dayLabel(tge)}` : "";
   return `an estimated ${totalLabel(total)} total points at TGE${on}`;
 }
 
-/** The arithmetic behind "Your drop", with the reader's numbers: "1,000 ÷ 11,100,000 × $1,000,000,000 × 32% = $28,828.83". */
+/** The arithmetic behind "Your drop", with the reader's numbers: "1,000 ÷ 11,550,000 × $1,000,000,000 × 32% = $27,705.63". */
 export function formulaText(st: Pick<DropState, "points" | "total" | "fdv" | "share">): string {
   const v = (st.points / st.total) * st.fdv * st.share;
   const usd = (x: number) => `$${x.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 })}`;
