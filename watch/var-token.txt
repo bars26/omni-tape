@@ -1,0 +1,22 @@
+> For the complete documentation index, see [llms.txt](https://docs.variational.io/llms.txt). Markdown versions of documentation pages are available by appending `.md` to page URLs; this page is available as [Markdown](https://docs.variational.io/token/usdvar.md). Agents can also search and read this documentation through its [MCP server](https://docs.variational.io/~gitbook/mcp).
+
+# $VAR
+
+{% hint style="info" %}
+The information on this page about the VAR token is provided by and published on behalf of the Variational Foundation or Variational Token Holding Limited, as applicable. The applicable entity is responsible for that information, and MCMC Research Corporation, S.A. is not responsible for the VAR token information on this page.
+{% endhint %}
+
+**VAR will be distributed on Arc on January 20th, 2027.**
+
+**VAR will be the ecosystem token for all applications built on the Variational Protocol.**
+
+VAR will have a total supply of 1,000,000,000 tokens split into the following buckets:&#x20;
+
+* Genesis Distribution \[32%]: Tokens airdropped proportionally to points holdings. Users with one or more points will be eligible to receive a portion of the Genesis Distribution. Points holders are required to complete the registration process and sign the VAR Airdrop Program Terms and Conditions (the “Airdrop Terms”) to receive tokens. 100% of these tokens will be unlocked at TGE, and any undistributed tokens (due to users failing to register and sign the Airdrop Terms by the deadline or otherwise violating the Airdrop Terms) will be burned.&#x20;
+* Ecosystem \[18%]: Tokens reserved by the Variational Foundation or allocated to partners for ecosystem growth and other developmental initiatives. Other than tokens loaned for initial token liquidity, any grant made in the first year will not unlock until at least 12 months after TGE.
+* Team \[20%]: Tokens reserved for current and future team members building Variational. Locked for 12 months after TGE. Unlocks begin at month 13 and complete at month 36, with tokens unlocking in equal tranches (1/24th) each month.&#x20;
+* Investors \[30%]: Tokens reserved for investors who backed Variational. Locked for 12 months after TGE. Unlocks begin at month 13 and complete at month 36, with two-thirds unlocking daily over year 2, and one-third daily over year 3.
+
+The initial circulating float of the VAR token is expected to consist of the Genesis Distribution tokens delivered to eligible users at TGE, together with a small portion of Ecosystem tokens used for initial token liquidity.
+
+Read more on X.<br>
