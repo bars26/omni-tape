@@ -36,7 +36,7 @@ describe("watch", () => {
   it("watches the pages the VAR page depends on, each with a unique id", () => {
     const ids = WATCH_SOURCES.map((s) => s.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toEqual(expect.arrayContaining(["var-token", "airdrop-terms", "points", "blog-index"]));
+    expect(ids).toEqual(expect.arrayContaining(["var-token", "airdrop-terms", "points", "olp", "getting-started", "blog-index"]));
   });
 });
 

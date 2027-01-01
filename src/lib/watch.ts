@@ -27,6 +27,8 @@ export const WATCH_SOURCES: WatchSource[] = [
   ),
   doc("points", "Points", "omni/rewards/points", "Weekly points, the final drop, the published total and boosts: DROPS_END, DEFAULT_TOTAL_POINTS and the Assumptions text on #/var."),
   doc("fees", "Fees", "omni/trading/fees", "Omni's fee model behind the trade-cost numbers and the calculator."),
+  doc("olp", "The Omni Liquidity Provider (OLP)", "omni/the-omni-liquidity-provider-olp", "Share of spreads sent to the Omni treasury (20%): the cost note and the buy-and-burn line on #/var."),
+  doc("getting-started", "Getting Started with Omni", "omni/getting-started-with-omni", "Deposits, withdrawals and the move to Arc: the Arc notice on the home page (arcNotice)."),
   doc("funding", "Funding Rates", "omni/trading/funding-rates", "Funding intervals and sign convention used by the collector and the calculator."),
   // Compared as the set of pages, so a layout change in the file (GitBook nested it on 2026-12-08) is not reported.
   { id: "docs-pages", title: "Docs page list (llms.txt)", url: `${DOCS}/llms.txt`, page: `${DOCS}/llms.txt`, hint: "A new or removed docs page, or a renamed one, e.g. a claim guide or a tokenomics update.", kind: "page-list" },
