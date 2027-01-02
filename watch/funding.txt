@@ -1,0 +1,91 @@
+> For the complete documentation index, see [llms.txt](https://docs.variational.io/llms.txt). Markdown versions of documentation pages are available by appending `.md` to page URLs; this page is available as [Markdown](https://docs.variational.io/omni/trading/funding-rates.md). Agents can also search and read this documentation through its [MCP server](https://docs.variational.io/~gitbook/mcp).
+
+# Funding Rates
+
+Perpetual futures contracts employ a funding rate mechanism to ensure the *mark price* stays close to the *index price*. Please see [Quoted, Index, and Mark Prices](https://docs.variational.io/omni/trading/quoted-index-and-mark-prices.md) for an overview of the different prices. In summary, the index price is computed by aggregating the spot prices across different exchanges. The mark price is the fair value of the perpetual futures contract and is not used in the computations to derive the funding rate.
+
+A positive funding rate means longs pay shorts; a negative funding rate means shorts pay longs.
+
+{% hint style="info" %}
+This page covers funding for perpetual futures. Swaps use a different funding mechanism based on real traditional-market financing costs — see [Swaps](https://docs.variational.io/omni/trading/swaps.md).
+{% endhint %}
+
+The funding window is variable, and it may be from 1h to 8h. Please see [#calculation-window](#calculation-window "mention") for details.
+
+### Formulas
+
+`dampened_premium = P + clamp(I_8h - P, -0.0005, 0.0005)`&#x20;
+
+`F = clamp(dampened_premium × H / 8, funding_floor, funding_cap)`
+
+The premium is computed every 60s and then averaged over the calculation window using the weighting scheme described below.
+
+`premium = impact_price_difference / index_price`
+
+`impact_price_difference = max(impact_bid_px - index_price, 0) - max(index_price - impact_ask_px, 0)`
+
+The `impact_bid_px` is the bid price returned for a RFQ of size defined by [#impact-margin-notional](#impact-margin-notional "mention").
+
+The `impact_ask_px` is the ask price obtained for a RFQ of size defined by [#impact-margin-notional](#impact-margin-notional "mention").
+
+The `I_8h` is fixed at 0.01%, and the funding rate is capped at 2% per hour, except in certain special circumstances where a manual override is necessary.
+
+### Weighting scheme
+
+We sample the premium `P` every 60s, leading to samples `P_1, P_2, ... P_i, ...P_N`. Then each sample `P_i` has weight $$\frac{2i}{N(N+1)}$$
+
+### Calculation window
+
+The calculation window is designed to match centralized exchanges, the waterfall works as follows:
+
+1. If the market exists on Bybit, the calculation window will match Bybit's.
+2. Else if the market exists on Binance, the calculation window will match Binance's.
+3. Else the calculation window is 1 hour.
+
+Example:
+
+BTC perp market exists on Bybit and has a 8 hour calculation window. This means in hours 1-7, the hourly funding rate will be 0. In hour 8, the funding rate will be computed off the previous 8 hours of data.
+
+### Impact margin notional
+
+The impact margin notional is generally $7500, except in special circumstances where it is manually configured. Furthermore, the impact prices only include the base spread, subtracting out any spreads included for hedging costs.
+
+`total_spread = base_spread + hedging_costs`
+
+### Numerical example
+
+Let's take
+
+```
+index_price = $10,000
+impact_bid_px = $10,100
+impact_ask_px = $10,200
+```
+
+Step 1: compute the `impact_price_difference`
+
+```
+impact_price_difference = max($10,100 - $10,000, 0) - max($10,000 - $10,200, 0)
+                        = max($100, 0) - max(-$200, 0)
+                        = $100 - $0
+                        = $100
+```
+
+Step 2: compute the `premium`
+
+```
+premium = $100 / $10,000
+        = 0.01
+```
+
+Step 3: compute the funding rate
+
+```
+dampened_premium = 0.01 + clamp(0.0001 - 0.01, -0.0005, 0.0005)
+                 = 0.01 - 0.0005
+                 = 0.0095
+
+F = clamp(0.0095 × 4 / 8, -0.02, 0.02)
+  = 0.00475
+  = 0.475% at the four-hour settlement
+```

@@ -1,0 +1,134 @@
+> For the complete documentation index, see [llms.txt](https://docs.variational.io/llms.txt). Markdown versions of documentation pages are available by appending `.md` to page URLs; this page is available as [Markdown](https://docs.variational.io/omni/getting-started-with-omni.md). Agents can also search and read this documentation through its [MCP server](https://docs.variational.io/~gitbook/mcp).
+
+# Getting Started with Omni
+
+Start trading on Variational Omni: connect a wallet, deposit USDC, and navigate the trading interface.
+
+[Omni](https://omni.variational.io/) is a trading platform built on the Variational Protocol that lets you trade perpetuals and swaps on crypto, stocks, commodities, and more with zero trading fees. See [About Omni](https://docs.variational.io/omni/about-omni).
+
+## Creating an account
+
+To create a portfolio and deposit, you will need an EVM-compatible wallet that supports Arc (such as Rabby or Metamask) and either USDC on Arc, or both ETH and USDC on Ethereum Mainnet, Arbitrum, or Base.
+
+1. Open the Omni app at [omni.variational.io](https://omni.variational.io).
+2. Click "Connect Wallet" and choose a supported wallet.
+3. Review and accept the Terms of Use. If you are a [Restricted Person](https://docs.variational.io/legal/restricted-persons), you are not allowed to access the app. If you see an "Access Restricted" banner, you are attempting to access the platform from a restricted location.
+4. Wait for portfolio creation.
+5. Click "Authenticate" and sign the login message using your wallet. No gas is required to create an account.
+
+## Making a deposit
+
+Omni charges a flat 0.1 USDC fee on each transfer to cover gas and discourage spam.&#x20;
+
+### Depositing to Omni
+
+1. Obtain either USDC on Arc, or both USDC and ETH on Ethereum Mainnet, Arbitrum, or Base. If your funds are on another chain, you need to bridge them to either Arc, Ethereum Mainnet, Arbitrum, or Base to deposit.&#x20;
+2. Click the "Deposit" button in the top right of the Omni UI.
+3. Select which chain you'd like to deposit from. Depositing Arc USDC is gasless. Depositing USDC from Ethereum Mainnet, Arbitrum, or Base requires a small amount of ETH for gas.
+4. Enter the USDC amount you wish to deposit. The 0.1 USDC deposit fee is deducted from this amount.
+5. Click "Deposit".
+6. If depositing from Arc, sign the message letting Omni move the specified amount into your on-chain account.
+7. If depositing from Ethereum Mainnet, Arbitrum, or Base, sign the messages to bridge your USDC to Arc, then the follow-up message to deposit.&#x20;
+8. Funds are available in a few seconds after the transactions are confirmed on-chain.
+
+You are now ready to make your first trade.
+
+### Withdrawing from Omni
+
+1. Navigate to the portfolio tab and click "Withdraw."
+2. Enter the amount of USDC you wish to withdraw. Note that your "Available to Withdraw" amount may differ from your total portfolio value if you have open positions.&#x20;
+3. Confirm the transaction.
+
+Funds can only be withdrawn as Arc USDC to the wallet connected to your account.
+
+## Placing a trade on Omni
+
+Once you’ve successfully deposited to Omni, you are now ready to make your first trade.&#x20;
+
+Omni lists 600+ crypto, equity, commodity, FX, index, and pre-IPO markets. You can see all active markets here: [omni.variational.io/markets](https://omni.variational.io/markets).
+
+### 1. Pick a market
+
+Use the market selector in the top left of the trade screen. You can also use '/' as a keyboard shortcut to open the selector.
+
+<figure><img src="https://3617648257-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FmoFQRSZ6KLfe4tnHIWRJ%2Fuploads%2Fc6njJzECcPk7nVW4hq8s%2Fmarket%20selector.png?alt=media&amp;token=eec8f0d3-1f7a-423f-ac5c-8bf67bb2ea6e" alt=""><figcaption></figcaption></figure>
+
+In this section you will see individual market information, including mark price, 24h change, 24h volume, open interest, and funding rate.
+
+### 2. Fill out the order entry form
+
+You will find the order entry form on the right side of the UI. This is where you input all the information about the position(s) you wish to open.
+
+<figure><img src="https://3617648257-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FmoFQRSZ6KLfe4tnHIWRJ%2Fuploads%2FEf7C33SqVAYXC8bNmhx0%2Forder%20entry%20form.png?alt=media&amp;token=1785de47-e808-498c-bc9b-16f0488ecdd7" alt=""><figcaption></figcaption></figure>
+
+* **Leverage**: Modifies the leverage of your position from a minimum of 1x to a maximum of 50x. See [Leverage](https://docs.variational.io/omni/trading/leverage).&#x20;
+* **Margin Mode**: Switch between cross and isolated margin mode. See [Margin](https://docs.variational.io/omni/trading/margin).
+  * **Cross Margin**: Your USDC balance is used to collateralize every open position.
+  * **Isolated Margin**: Add USDC collateral to individual positions.
+* **Order Type**: Choose which type of order you want to submit: Market, Limit, or Pro (which includes trigger and TP/SL orders). See [Market, Limit & Trigger Orders](https://docs.variational.io/omni/trading/market-limit-and-trigger-orders).
+  * **Market orders** fill immediately at the current quote.&#x20;
+  * **Limit orders** fill only if the [Omni Liquidity Provider](https://docs.variational.io/omni/the-omni-liquidity-provider-olp.md)'s quoted price crosses your limit
+  * **Pro** adds [Trigger](https://docs.variational.io/omni/trading/order-types.md#trigger-orders) and [TP/SL](https://docs.variational.io/omni/trading/take-profit-and-stop-loss.md) orders.
+* **Buy / Sell**: Buy to go long, sell to go short. The toggle also displays current buy/sell quotes for your inputted position size.
+* **Spread**: Half of the difference between the bid and ask quotes for your inputted size.
+* **Available to Trade**: The current funds available for a trade given your Initial Margin usage.&#x20;
+* **Current Position**: The value of your current position in this market, if any.
+* **Size**: The amount you wish to buy/sell in the selected market, in either USD or or the underlying asset. Keep in mind that the quantity you are inputting is the after leverage sizing. Use the slider to choose 0–100% of available sizing.
+* **Reduce Only**: Tick this to have the platform only accept the order if it decreases current position size. This rejects the order if it would increase or flip the position. For example, if you have a long position open and wish to submit a sell order to close it out, you can check Reduce Only to ensure you don’t accidentally end up with an open short position due to a quantity mismatch.
+* **Take Profit / Stop Loss**: Extra settings to input associated take profit and stop loss orders for the position you are about to open. Take profits and stop losses can be configured to trigger based on either the quoted price or mark price. See [Take Profit and Stop Loss](https://docs.variational.io/omni/trading/take-profit-and-stop-loss.md) for more info.
+* **Confirm**: Submit the order currently in the Order Entry Form.
+
+Omni does not have an order book. Instead, once an order is entered into the Order Entry Form, the platform’s liquidity provider ([OLP](https://docs.variational.io/omni/the-omni-liquidity-provider-olp.md)) will offer you a quote. This quote is an estimate of the price at which the trade would be executed. This, along with other things, can be found in the ‘Trade Information’ section (see below).
+
+### 3. Confirm trade information
+
+The Trade Information section shows you all the relevant information for the position you are about to open.&#x20;
+
+<figure><img src="https://3617648257-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FmoFQRSZ6KLfe4tnHIWRJ%2Fuploads%2F7NwujvfBe6KpXdUAyaBD%2Ftrade%20information.png?alt=media&amp;token=5e27d999-2277-4d46-a48c-8a06de1d9d68" alt=""><figcaption></figcaption></figure>
+
+* **Liquidation Price**: The estimated liquidation price of your position (where Maintenance Margin is estimated to hit 100%).&#x20;
+* **Order Value**: The USD value of the position given the current quote.
+* **Order Quantity**: The asset value of the position given the current quote.&#x20;
+* **Margin Reduction**: The amount of available margin required to open the position.
+* **Quoted price**: OLP’s price given the order size
+* **Slippage**: Estimated slippage displays the difference between the mark price and the current quoted price. Slippage limits instruct the platform to reject your order if the difference between the mark and final entry price is greater than your set threshold. See [Slippage](https://docs.variational.io/omni/trading/slippage).
+* **Fee**: The fee associated with the trade.
+
+## Managing open positions
+
+Open positions sit in the table under the chart. This table shows all of your positions, displaying the market, quantity, current mark price, total value of the position, entry price, estimated liquidation price, position margin, cumulative funding payments, and unrealized PnL, respectively.
+
+<figure><img src="https://3617648257-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FmoFQRSZ6KLfe4tnHIWRJ%2Fuploads%2FqEcuVvRVDjNMsKQaxhf6%2FScreenshot%202026-09-15%20at%2017.54.57.png?alt=media&amp;token=dbd70a6e-cb5e-48ef-a289-537b67bba64e" alt=""><figcaption></figcaption></figure>
+
+From this table, you are also able to:
+
+* **Add TP/SL**: Add or change associated Take Profit / Stop Losses. See [Take Profit/Stop Loss](https://docs.variational.io/omni/trading/take-profit-and-stop-loss).&#x20;
+* **Reverse**: Flip the position at the current quote. For example, if you are long 2 ETH, use this feature to go short 2 ETH.
+* **Close**: Close part or all of the position at the current quoted price.
+
+## Tracking your portfolio
+
+You can keep track of key portfolio-wide information in the bottom right section of the Omni UI. This section contains a number of portfolio metrics.&#x20;
+
+<figure><img src="https://3617648257-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FmoFQRSZ6KLfe4tnHIWRJ%2Fuploads%2F2AC76MP1vdcGwLQ6aDQK%2FScreenshot%202026-09-15%20at%2018.04.36.png?alt=media&amp;token=bad01371-89d6-4c41-b3ee-fb728382f93f" alt=""><figcaption></figcaption></figure>
+
+* **Portfolio Value**: Your total account equity.
+* **Isolated Margin**: The sum of all positions isolated margin.&#x20;
+* **Unrealized PnL**: Your current unrealized PnL across all positions, calculated using current mark prices.
+* **MM Usage**: Your portfolio-wide Maintenance Margin Usage, defined as Maintenance Margin / Account Balance.
+* **Margin Ratio**: Your Margin Ratio, defined as Initial Margin / Account Balance.
+* **Portfolio Leverage**: Your total portfolio leverage.
+
+## Trading on Omni using mobile
+
+Variational Omni is optimized for use in mobile web browsers. You can trade from a phone by linking a signed-in desktop session. See [Mobile Sign-In via QR Code](https://docs.variational.io/omni/trading/mobile-sign-in-via-qr-code).
+
+## Support
+
+The Variational support team is on hand to assist you 24/7 via live chat if you run into any difficulties. If you need help, visit the [Variational Help Center](https://help.variational.io/).
+
+## Feedback
+
+We are always open to feedback on Omni. If you have feedback (feature suggestions, UI/UX recommendations, listing requests, etc.) please contact us in [Discord](https://discord.gg/variational).
+
+We hope you enjoy trading on Omni!
